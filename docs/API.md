@@ -131,7 +131,6 @@ ART/RANK 后端 API 完整参考。所有接口由 Cloudflare Worker 处理，�
   "event_name": "ranking_completed",
   "session_id": "random-session-id-16chars",
   "payload": {
-    "lang": "zh",
     "mode": "film",
     "item_count": 10,
     "top_k": 5,
@@ -141,11 +140,13 @@ ART/RANK 后端 API 完整参考。所有接口由 Cloudflare Worker 处理，�
 ```
 
 **允许的事件名：**
-`visit`, `list_opened`, `list_selected`, `sorting_started`, `comparison_made`, `ranking_completed`, `poster_downloaded`, `share_copied`, `result_viewed`, `qr_viewed`, `home_content_rendered`, `experiment_exposed`, `heavy_config_viewed`, `default_start_clicked`, `sorting_scope_reduced`, `result_share_prompt_clicked`
+`visit`, `sorting_started`, `ranking_started`, `ranking_completed`, `comparison_made`, `import_started`, `import_completed`, `share_exported`, `share_opened`, `compare_opened`, `ai_insight_generated`, `profile_exported`
 
 **允许的 payload 字段：**
-- 字符串：`app_version`, `challenge_id`, `experiment_id`, `lang`, `list_id`, `mode`, `source`, `template_id`, `utm_campaign`, `utm_medium`, `utm_source`, `variant_id`
-- 数字：`comparison_count`, `item_count`, `top_k`
+- `visit` 只接受字符串 `lang` 和 `app_version`。
+- `sorting_started` 接受字符串 `mode` 和 `rank_mode`。
+- 其余事件接受字符串 `mode`, `category`, `source`, `format`, `provider`, `tab`。
+- 除 `visit` 外，均可携带数字 `comparison_count`, `item_count`, `top_k`。
 
 `session_id` 必须是 16–64 位 `[A-Za-z0-9_-]` 匿名标识（如随机串），否则 `400 invalid_session_id`；`event_name` 不在白名单内返回 `400 event_not_allowed`。`payload` 必须是对象（否则 `400 invalid_payload`），出现白名单外的字段直接 `400 private_payload_field`（不会静默丢弃）；字符串字段 ≤100 字符，数字字段须为 0–10000 的整数，编码后的 payload ≤2 KB（超出 `413`）。
 

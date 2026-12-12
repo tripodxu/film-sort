@@ -33,6 +33,8 @@ export { csvCell, type Env };
 
 // Analytics event whitelist — only product interaction metrics, never personal movie data.
 const EVENT_NAMES = new Set([
+  "visit",
+  "sorting_started",
   "ranking_started",
   "ranking_completed",
   "comparison_made",
@@ -45,20 +47,11 @@ const EVENT_NAMES = new Set([
   "profile_exported",
 ]);
 
-const EVENT_PAYLOAD_KEYS = new Set([
-  "mode",
-  "category",
-  "source",
-  "comparison_count",
-  "item_count",
-  "top_k",
-  "format",
-  "provider",
-  "tab",
-]);
-
 const STRING_PAYLOAD_KEYS = new Set(["mode", "category", "source", "format", "provider", "tab"]);
 const NUMBER_PAYLOAD_KEYS = new Set(["comparison_count", "item_count", "top_k"]);
+// 首页和排序入口只接收各自实际发送的元数据，避免扩大其他事件的字段范围。
+const VISIT_STRINGS = new Set(["lang", "app_version"]);
+const START_STRINGS = new Set(["mode", "rank_mode"]);
 const SESSION_ID = /^[A-Za-z0-9_-]{16,64}$/;
 const MAX_EVENT_PAYLOAD_BYTES = 2 * 1024;
 
@@ -90,21 +83,26 @@ function logApiCall(
   ]);
 }
 
-function validateEventPayload(value: unknown): JsonObject {
+function validateEventPayload(eventName: string, value: unknown): JsonObject {
   if (value === undefined || value === null) return {};
   if (!isObject(value)) {
     throw new HttpError(400, "invalid_payload", "payload must be an object.");
   }
 
   const output: JsonObject = {};
+  const strings =
+    eventName === "visit"
+      ? VISIT_STRINGS
+      : eventName === "sorting_started"
+        ? START_STRINGS
+        : STRING_PAYLOAD_KEYS;
   for (const [key, item] of Object.entries(value)) {
-    if (!EVENT_PAYLOAD_KEYS.has(key)) {
-      throw new HttpError(400, "private_payload_field", `payload.${key} is not collected.`);
-    }
-    if (STRING_PAYLOAD_KEYS.has(key)) {
+    if (strings.has(key)) {
       output[key] = cleanString(item, `payload.${key}`, 100);
-    } else if (NUMBER_PAYLOAD_KEYS.has(key)) {
+    } else if (eventName !== "visit" && NUMBER_PAYLOAD_KEYS.has(key)) {
       output[key] = cleanOptionalInteger(item, `payload.${key}`, 0, 10000);
+    } else {
+      throw new HttpError(400, "private_payload_field", `payload.${key} is not collected.`);
     }
   }
 
@@ -132,7 +130,7 @@ async function createEvent(request: Request, env: Env): Promise<Response> {
     );
   }
 
-  const payload = validateEventPayload(body.payload);
+  const payload = validateEventPayload(eventName, body.payload);
   if (!env.DB) {
     return json({ accepted: false, stored: false, reason: "analytics_unavailable" }, 202);
   }
