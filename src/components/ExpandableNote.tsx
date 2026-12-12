@@ -1,3 +1,5 @@
+import { PenLine } from "lucide-react";
+
 export function ExpandableNote({
   text,
   maxLength = 30,
@@ -16,6 +18,7 @@ export function ExpandableNote({
   const interactive = isLong && onView;
   return (
     <p
+      className={`expandable-note${interactive ? " is-interactive" : ""}`}
       onClick={(e) => {
         if (interactive) {
           e.stopPropagation();
@@ -46,9 +49,18 @@ export function ExpandableNote({
         ...style,
       }}
     >
-      <span aria-hidden="true">📝</span> {isLong ? text.slice(0, maxLength) + "…" : text}
+      <PenLine
+        size={12}
+        className="expandable-note-icon"
+        aria-hidden="true"
+        style={{ display: "inline", verticalAlign: "-2px", marginRight: 5 }}
+      />
+      {isLong ? text.slice(0, maxLength) + "…" : text}
       {interactive && (
-        <span style={{ fontSize: 11, marginLeft: 4, textDecoration: "underline" }}>
+        <span
+          className="expandable-note-more"
+          style={{ fontSize: 11, marginLeft: 5, textDecoration: "underline" }}
+        >
           {t ? t("查看全文", "Read more") : "查看全文"}
         </span>
       )}

@@ -225,9 +225,9 @@ export function CompareView({
         </div>
       )}
       {peer && profile && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 16 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <span style={{ fontSize: 11, color: "var(--muted)" }}>{t("比较模式", "Mode")}:</span>
+        <div className="compare-controls">
+          <div className="compare-control-row">
+            <span className="compare-control-label">{t("比较模式", "Mode")}:</span>
             <div className="segmented inline" role="tablist" aria-label={t("比较模式", "Mode")}>
               <button
                 role="tab"
@@ -247,8 +247,8 @@ export function CompareView({
               </button>
             </div>
           </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <span style={{ fontSize: 11, color: "var(--muted)" }}>{t("比较深度", "Depth")}:</span>
+          <div className="compare-control-row">
+            <span className="compare-control-label">{t("比较深度", "Depth")}:</span>
             <div className="segmented inline" role="tablist" aria-label={t("比较深度", "Depth")}>
               {LEVELS.map((level) => (
                 <button
@@ -282,7 +282,7 @@ export function CompareView({
           <span className="eyebrow">01 / {t("我的索引", "MY INDEX")}</span>
           <h2>{profile?.profileName ?? t("尚未创建", "Not created")}</h2>
           {profile ? (
-            <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 4 }}>
+            <div className="compare-entry-list">
               {profile.rankings.map((entry, idx) => {
                 const kindIdx = profile.rankings
                   .filter((r) => r.kind === entry.kind)
@@ -319,7 +319,7 @@ export function CompareView({
           <span className="eyebrow">02 / {t("对方索引", "THEIR INDEX")}</span>
           <h2>{peer?.profileName ?? t("等待导入", "Awaiting import")}</h2>
           {peer ? (
-            <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 4 }}>
+            <div className="compare-entry-list">
               {peer.rankings.map((entry, idx) => {
                 const kindIdx = peer.rankings.filter((r) => r.kind === entry.kind).indexOf(entry);
                 const showCheck = compareMode === "manual" && entry.kind === compareKind;
@@ -357,7 +357,10 @@ export function CompareView({
                   value={peerUrl}
                   onChange={(e) => setPeerUrl(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter") void importPeerFromUrl();
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                      e.preventDefault();
+                      void importPeerFromUrl();
+                    }
                   }}
                   style={{ flex: 1, minHeight: 44, fontSize: 13 }}
                 />

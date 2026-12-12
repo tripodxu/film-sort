@@ -93,7 +93,10 @@ export function PlazaCommentsTree({
               style={{ fontSize: 12, padding: "6px 10px", minHeight: 36, flex: 1 }}
               autoFocus
               onKeyDown={(e) => {
-                if (e.key === "Enter") void onAddComment(comment.id);
+                if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                  e.preventDefault();
+                  void onAddComment(comment.id);
+                }
                 if (e.key === "Escape") {
                   setReplyTo(null);
                   setReplyText("");

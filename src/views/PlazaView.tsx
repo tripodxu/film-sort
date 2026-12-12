@@ -229,7 +229,7 @@ export function PlazaView({
               </button>
             ))}
           </div>
-          <label className="search-field" style={{ padding: 0, marginLeft: 8 }}>
+          <label className="search-field">
             <Search size={14} />
             <input
               aria-label={t("搜索榜单或作者", "Search posts or authors")}
@@ -237,9 +237,15 @@ export function PlazaView({
               value={search}
               onChange={(event) => setSearch(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key === "Enter") applySearch();
+                if (
+                  event.key === "Enter" &&
+                  !event.nativeEvent.isComposing &&
+                  event.keyCode !== 229
+                ) {
+                  event.preventDefault();
+                  applySearch();
+                }
               }}
-              style={{ minHeight: 36, padding: "4px 8px", fontSize: 12 }}
             />
             {search && (
               <button

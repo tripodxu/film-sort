@@ -275,7 +275,7 @@ export function HomeView({
               </button>
             )}
             {profile && (
-              <div style={{ display: "flex", gap: 4 }}>
+              <div className="rings-layout-toggle">
                 {(
                   [
                     ["row", Rows3],
@@ -295,23 +295,6 @@ export function HomeView({
                         localStorage.setItem(RINGS_LAYOUT_KEY, m);
                       } catch {}
                     }}
-                    style={{
-                      position: "relative",
-                      width: 28,
-                      height: 28,
-                      borderRadius: 6,
-                      border:
-                        ringsLayout === m ? "1px solid var(--accent)" : "1px solid var(--line)",
-                      background:
-                        ringsLayout === m
-                          ? "color-mix(in srgb,var(--accent) 10%,transparent)"
-                          : "transparent",
-                      color: ringsLayout === m ? "var(--accent)" : "var(--muted)",
-                      cursor: "pointer",
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                    }}
                   >
                     <Icon size={14} />
                   </button>
@@ -319,20 +302,7 @@ export function HomeView({
               </div>
             )}
             {profile && (
-              <button
-                className="button quiet"
-                onClick={clearAllData}
-                style={{
-                  fontSize: 11,
-                  padding: "4px 10px",
-                  borderRadius: 8,
-                  border: "1px solid var(--line)",
-                  color: "var(--muted)",
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 6,
-                }}
-              >
+              <button className="button quiet rings-clear-btn" onClick={clearAllData}>
                 <Trash2 size={13} />
                 {t("清除数据", "Clear")}
               </button>
@@ -483,7 +453,14 @@ export function HomeView({
                                       value={editingRankTitle}
                                       onChange={(e) => setEditingRankTitle(e.target.value)}
                                       onKeyDown={(e) => {
-                                        if (e.key === "Enter") renameRank(idx);
+                                        if (
+                                          e.key === "Enter" &&
+                                          !e.nativeEvent.isComposing &&
+                                          e.keyCode !== 229
+                                        ) {
+                                          e.preventDefault();
+                                          renameRank(idx);
+                                        }
                                         if (e.key === "Escape") setEditingRankIdx(null);
                                       }}
                                       style={{

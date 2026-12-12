@@ -268,8 +268,8 @@ export function SourceView({
       </div>
       {source === "builtin" && (
         <>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12 }}>
-            <label className="search-field" style={{ flex: 1, marginBottom: 0 }}>
+          <div className="source-toolbar">
+            <label className="search-field">
               <Search size={17} />
               <input
                 aria-label={t("搜索榜单", "Search collections")}
@@ -278,25 +278,15 @@ export function SourceView({
                 onChange={(event) => setSearch(event.target.value)}
               />
             </label>
-            <div style={{ display: "flex", gap: 4 }}>
+            <div className="col-toggle-group">
               {[2, 3, 4].map((n) => (
                 <button
                   key={n}
+                  type="button"
+                  className={`col-toggle-btn${colCount === n ? " active" : ""}`}
+                  aria-label={t(`${n} 列`, `${n} columns`)}
+                  aria-pressed={colCount === n}
                   onClick={() => changeCols(n)}
-                  style={{
-                    width: 32,
-                    height: 32,
-                    borderRadius: 8,
-                    border: colCount === n ? "1px solid var(--accent)" : "1px solid var(--line)",
-                    background:
-                      colCount === n
-                        ? "color-mix(in srgb,var(--accent) 10%,transparent)"
-                        : "transparent",
-                    color: colCount === n ? "var(--accent)" : "var(--muted)",
-                    fontSize: 12,
-                    fontWeight: 600,
-                    cursor: "pointer",
-                  }}
                 >
                   {n}
                 </button>
@@ -363,7 +353,14 @@ export function SourceView({
                       value={browseUid}
                       onChange={(event) => setBrowseUid(event.target.value)}
                       onKeyDown={(event) => {
-                        if (event.key === "Enter") void browseUserPlaylists();
+                        if (
+                          event.key === "Enter" &&
+                          !event.nativeEvent.isComposing &&
+                          event.keyCode !== 229
+                        ) {
+                          event.preventDefault();
+                          void browseUserPlaylists();
+                        }
                       }}
                       placeholder={t(
                         "输入网易云用户 ID 或主页链接，浏览 TA 的全部歌单（含收藏）",
@@ -444,7 +441,12 @@ export function SourceView({
                       value={neteaseUrl}
                       onChange={(event) => setNeteaseUrl(event.target.value)}
                       onKeyDown={(event) => {
-                        if (event.key === "Enter") {
+                        if (
+                          event.key === "Enter" &&
+                          !event.nativeEvent.isComposing &&
+                          event.keyCode !== 229
+                        ) {
+                          event.preventDefault();
                           void importNeteasePlaylist(neteaseUrl);
                           setNeteaseUrl("");
                         }
@@ -569,7 +571,12 @@ export function SourceView({
                     value={doulistUrl}
                     onChange={(event) => setDoulistUrl(event.target.value)}
                     onKeyDown={(event) => {
-                      if (event.key === "Enter") {
+                      if (
+                        event.key === "Enter" &&
+                        !event.nativeEvent.isComposing &&
+                        event.keyCode !== 229
+                      ) {
+                        event.preventDefault();
                         void importDoulist(doulistUrl);
                         setDoulistUrl("");
                       }
@@ -710,7 +717,14 @@ export function SourceView({
               value={customItem}
               onChange={(event) => setCustomItem(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key === "Enter") void handleCustomSearch();
+                if (
+                  event.key === "Enter" &&
+                  !event.nativeEvent.isComposing &&
+                  event.keyCode !== 229
+                ) {
+                  event.preventDefault();
+                  void handleCustomSearch();
+                }
               }}
               placeholder={
                 kind === "other"

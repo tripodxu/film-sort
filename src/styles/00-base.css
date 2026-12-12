@@ -513,4 +513,30 @@ kbd{display:inline-flex;align-items:center;justify-content:center;min-width:22px
 .rank-menu button:hover .custom-theme-delete,.custom-theme-delete:focus-visible{opacity:1}
 .custom-theme-delete:hover{color:var(--danger-2);background:color-mix(in srgb,var(--danger) 12%,transparent)}
 .rank-menu button.active .custom-theme-delete{margin-left:6px}
+
+/* Modern Web Platform 基线：焦点防遮挡、模态滚动隔离、原生折叠渐进增强、提取出的语义工具栏 */
+html{scroll-padding-top:84px}
+:is(.modal-backdrop,.account-dialog,.detail-dialog,.rank-detail-dialog,.theme-menu,.settings-menu){overscroll-behavior:contain}
+.source-toolbar{display:flex;align-items:center;gap:8px;margin-bottom:12px}
+.source-toolbar .search-field{flex:1;margin-bottom:0}
+.col-toggle-group{display:flex;gap:4px;flex-shrink:0}
+.col-toggle-btn{width:32px;height:32px;border-radius:8px;border:1px solid var(--line);background:transparent;color:var(--muted);font-size:12px;font-weight:600;font-variant-numeric:tabular-nums;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;transition:border-color var(--dur-1),color var(--dur-1),background var(--dur-1)}
+.col-toggle-btn:hover{border-color:color-mix(in oklab,var(--accent) 45%,transparent);color:var(--text)}
+.col-toggle-btn.active{border-color:var(--accent);background:color-mix(in oklab,var(--accent) 10%,transparent);color:var(--accent)}
+.rings-layout-toggle{display:flex;gap:4px}
+.rings-layout-toggle button{position:relative;width:28px;height:28px;border-radius:6px;border:1px solid var(--line);background:transparent;color:var(--muted);cursor:pointer;display:flex;align-items:center;justify-content:center;transition:border-color var(--dur-1),color var(--dur-1),background var(--dur-1)}
+.rings-layout-toggle button[aria-pressed="true"]{border-color:var(--accent);background:color-mix(in oklab,var(--accent) 10%,transparent);color:var(--accent)}
+.rings-clear-btn{font-size:11px;padding:4px 10px;border-radius:8px;border:1px solid var(--line);color:var(--muted);display:inline-flex;align-items:center;gap:6px}
+.compare-controls{display:flex;flex-direction:column;gap:8px;margin-bottom:16px}
+.compare-control-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.compare-control-label{font-size:11px;color:var(--muted)}
+.compare-entry-list{margin-top:8px;display:flex;flex-direction:column;gap:10px}
+.plaza-toolbar .search-field{padding:0 10px;margin-left:8px}
+.plaza-toolbar .search-field input{min-height:36px;padding:4px 8px;font-size:12px}
+details::details-content{interpolate-size:allow-keywords;overflow:clip;contain:layout}
+details:not([open])::details-content{block-size:0}
+@media(prefers-reduced-motion:no-preference){
+  details::details-content{transition:block-size .28s var(--ease-out),content-visibility .28s var(--ease-out),display .28s var(--ease-out);transition-behavior:allow-discrete}
+}
+
 

@@ -329,7 +329,10 @@ export function ProfileView({
                   value={editingRankTitle}
                   onChange={(e) => setEditingRankTitle(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter") renameRank(profileRankIdx);
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                      e.preventDefault();
+                      renameRank(profileRankIdx);
+                    }
                     if (e.key === "Escape") setEditingRankIdx(null);
                   }}
                   aria-label={t("重命名榜单", "Rename list")}
@@ -1219,7 +1222,10 @@ function WorkEditor({
                 value={searchKey}
                 onChange={(e) => setSearchKey(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter") void runSearch();
+                  if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                    e.preventDefault();
+                    void runSearch();
+                  }
                 }}
                 placeholder={t("输入关键词搜索", "Type keywords to search")}
                 style={{ flex: 1 }}

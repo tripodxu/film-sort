@@ -120,7 +120,10 @@ export function AccountModal({
             value={authNickname}
             onChange={(e) => setAuthNickname(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter") void saveNickname();
+              if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                e.preventDefault();
+                void saveNickname();
+              }
             }}
             style={{ marginBottom: 12 }}
             autoFocus
@@ -143,7 +146,10 @@ export function AccountModal({
                   value={editNicknameValue}
                   onChange={(e) => setEditNicknameValue(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter") void saveNickname();
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                      e.preventDefault();
+                      void saveNickname();
+                    }
                     if (e.key === "Escape") setEditingNickname(false);
                   }}
                   style={{ fontSize: 14, padding: "4px 8px", minHeight: "auto", flex: 1 }}
@@ -328,7 +334,12 @@ export function AccountModal({
             </button>
           </div>
           {authError && (
-            <p style={{ color: "#f87171", fontSize: 13, marginBottom: 8 }}>{authError}</p>
+            <p
+              className="account-auth-error"
+              style={{ color: "var(--danger-2)", fontSize: 13, marginBottom: 8 }}
+            >
+              {authError}
+            </p>
           )}
           {authMode === "register" && (
             <input
@@ -379,7 +390,10 @@ export function AccountModal({
             value={authPassword}
             onChange={(e) => setAuthPassword(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter") submitAuth();
+              if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                e.preventDefault();
+                submitAuth();
+              }
             }}
             style={{ marginBottom: 12 }}
           />
