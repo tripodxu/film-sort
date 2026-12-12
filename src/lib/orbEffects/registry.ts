@@ -27,16 +27,38 @@ export function isRegisteredEffectId(id: string): boolean {
   return EFFECT_META.some((effect) => effect.id === id);
 }
 
-export function readOrbEffectId(): string {
+function savedOrbEffect(): string | null {
   try {
     const v = localStorage.getItem(ORB_EFFECT_KEY) ?? "";
     if (isRegisteredEffectId(v)) return v;
   } catch {
     /* 隐私模式：无持久化，落到主题推荐 */
   }
+  return null;
+}
+
+/** 静态封面在 WebGL 宿主之外渲染，已经手选过光球的用户保留偏好。 */
+export function readIntroId(): string {
+  return savedOrbEffect() ?? (readTheme() === "modern" ? "collage" : recommendedEffect());
+}
+
+function resetIntro(): boolean {
+  try {
+    localStorage.removeItem(ORB_EFFECT_KEY);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function recommendedEffect(): string {
   const recommended = RECOMMENDED_BY_THEME[readTheme()];
   if (recommended && isRegisteredEffectId(recommended)) return recommended;
   return DEFAULT_EFFECT_ID;
+}
+
+export function readOrbEffectId(): string {
+  return savedOrbEffect() ?? recommendedEffect();
 }
 
 export function writeOrbEffectId(id: string): boolean {
@@ -65,4 +87,10 @@ export async function createOrbEffectById(
 /** 切换效果时派发；OrbScene 宿主监听并重建实例。 */
 export function notifyOrbEffectChanged(): void {
   window.dispatchEvent(new CustomEvent("art-rank:orb-effect-changed"));
+}
+
+export function selectIntro(id: string): boolean {
+  if (!(id === "collage" ? resetIntro() : writeOrbEffectId(id))) return false;
+  notifyOrbEffectChanged();
+  return true;
 }

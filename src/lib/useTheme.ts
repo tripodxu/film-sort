@@ -5,8 +5,23 @@
 // themeFamily 是纯函数（node 环境单测覆盖）；useTheme 是薄 hook，
 // DOM 行为在部署后的浏览器 smoke 中验收（同 themeRegistry 的测试边界约定）。
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { readIntroId } from "./orbEffects/registry";
 import { readTheme } from "./theme";
+
+function subscribeIntro(onChange: () => void) {
+  window.addEventListener("art-rank:theme-changed", onChange);
+  window.addEventListener("art-rank:orb-effect-changed", onChange);
+  return () => {
+    window.removeEventListener("art-rank:theme-changed", onChange);
+    window.removeEventListener("art-rank:orb-effect-changed", onChange);
+  };
+}
+
+/** 首页与主题菜单共用同一个开场选择，切换主题时同步读取推荐值。 */
+export function useIntroId() {
+  return useSyncExternalStore(subscribeIntro, readIntroId);
+}
 
 /** 主题家族：TSX 分支判断只认家族，不认具体 id —— editorial/editorial-dark 共享同一套结构分支。 */
 export type ThemeFamily = "editorial" | "aurora" | "gallery" | "classic";

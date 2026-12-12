@@ -10,6 +10,8 @@ import {
   EFFECT_META,
   ORB_EFFECT_KEY,
   readOrbEffectId,
+  readIntroId,
+  selectIntro,
   writeOrbEffectId,
 } from "./registry";
 import { THEME_KEY } from "../theme";
@@ -65,6 +67,20 @@ describe("orb 特效注册表", () => {
 
   it("无持久化选择时回退默认 plasma", () => {
     expect(readOrbEffectId()).toBe("plasma");
+  });
+
+  it("现代主题在无偏好时使用拼贴，手选特效与重置均可跨主题恢复", () => {
+    expect(readIntroId()).toBe("collage");
+    writeOrbEffectId("halo");
+    expect(readIntroId()).toBe("halo");
+    store.set(THEME_KEY, "aurora");
+    expect(readIntroId()).toBe("halo");
+    expect(selectIntro("collage")).toBe(true);
+    expect(readIntroId()).toBe("ribbon");
+    store.set(THEME_KEY, "modern");
+    expect(readIntroId()).toBe("collage");
+    throwing = true;
+    expect(readIntroId()).toBe("collage");
   });
 
   it("无持久化 + aurora 主题 → 推荐 ribbon（P2 主题推荐默认）", () => {

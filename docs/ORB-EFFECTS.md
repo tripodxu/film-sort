@@ -5,6 +5,8 @@
 
 ## 1. 架构
 
+现代主题首页和主题菜单经 `useIntroId` 共享选择。有效的已保存特效优先。没有选择时，现代主题的 `CultureCover` 展示静态拼贴，跳过 `DeferredOrb` 和 Three.js。选择拼贴会清除手选动态效果。拼贴是封面选项，无需注册 WebGL 加载器。其余光球场景沿用主题推荐值。
+
 ```
 OrbScene.tsx（宿主）           持有 WebGLRenderer / PerspectiveCamera / ResizeObserver /
                                指针缓动 / prefers-reduced-motion 时钟
@@ -14,7 +16,7 @@ src/lib/orbEffects/
   types.ts              OrbEffect / OrbInstance / OrbPalette / OrbHost 接口
   registry.ts           EFFECT_META 纯元数据（id/name）+ 选择持久化 + 主题推荐默认
   orbEffectLoaders.ts   动态 import 字面量表（唯一的 three 引入点）
-  plasma.ts             等离子球（默认，shader 驱动）
+  plasma.ts             等离子球（光球场景默认，shader 驱动）
   halo.ts               极光环场（无 shader 参考实现）
   blackhole.ts          呼吸黑洞
   ribbon.ts             极光绸带（aurora 主题推荐）
@@ -126,7 +128,7 @@ ribbon），其余回退 plasma）。宿主侧实例化是**异步**的，注意
 
 - [ ] plasma ↔ 新效果来回切换 ≥ 4 次无闪黑、无显存增长（dispose 完整）；
 - [ ] 切到 paper/retro/minimal 等主题，特效颜色跟随变化（applyPalette 生效）；
-- [ ] `prefers-reduced-motion: reduce` 下画面静止但不消失；
+- [ ] `prefers-reduced-motion: reduce` 下画面静止，异步加载完成、切换效果和缩放后画面可见；
 - [ ] 窗口缩放（含跨 700px 断点）位置/缩放正确；
 - [ ] 刷新后选择持久（registry 已处理，确认 id 在 EFFECTS 里即可）；
 - [ ] 移动端（≤700px）居中缩放 0.88–0.9。

@@ -296,7 +296,11 @@ describe("P2 aurora 极光主题绊线（PLAN-ui-modernization）", () => {
     );
     const switcher = readFileSync("src/components/ThemeSwitcher.tsx", "utf8");
     // 切主题后菜单勾选跟随推荐（否则打开菜单看到过期的勾）
-    expect(switcher).toContain("setOrbEffect(readOrbEffectId())");
+    const themeHook = readFileSync("src/lib/useTheme.ts", "utf8");
+    expect(switcher).toContain("const orbEffect = useIntroId()");
+    expect(themeHook).toContain('addEventListener("art-rank:theme-changed", onChange)');
+    expect(themeHook).toContain('addEventListener("art-rank:orb-effect-changed", onChange)');
+    expect(themeHook).toContain("useSyncExternalStore(subscribeIntro, readIntroId)");
   });
 });
 

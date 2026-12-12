@@ -1,3 +1,10 @@
+/* 默认现代主题的独立色板，不改变自定义主题继承的基础值。 */
+:root:not([data-theme]){
+  --bg:#0b0c0d;--text:#f6f6f4;--text-3:#a8aaae;--text-4:#929599;
+  --accent:#d4fc3c;--accent-2:var(--accent);--accent-ink:#111505;--film:var(--accent);
+  --line:color-mix(in srgb,var(--text) 13%,transparent);
+}
+
 /* ===== 主题：复古纸感（编辑部暖纸风，参照 film-sort2） ===== */
 [data-theme=retro]{
   --bg:#f4f2ec;--text:#1d2521;--accent:#173c32;--accent-2:#e66d3f;--accent-ink:#f4f2ec;

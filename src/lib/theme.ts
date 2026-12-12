@@ -1,5 +1,5 @@
 // 主题系统：data-theme 挂到 <html>，选择持久化到 localStorage。
-// modern（默认）= 现行深色玻璃霓虹；其余内置主题仅是 :root 变量覆写块（见 styles.css）。
+// modern（默认）= 深色艺术拼贴。内置色板见 styles/01-themes-classic.css。
 // 自定义主题（themeRegistry 导入的变量包）与内置主题共用 data-theme 管道：
 // listThemes() 合并枚举，applyTheme 对未注册（已删除）的 id 回退 modern。
 

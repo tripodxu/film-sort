@@ -109,11 +109,11 @@ export function DepthCompareView({ profile, peer, t, navigateTo }: DepthCompareV
           </button>
         )}
       </div>
-      <h1>{t("同一份比较，第二种读法", "The same comparison, read twice")}</h1>
+      <h1>{t("你们的品味有多像？", "How close are your tastes?")}</h1>
       <p className="depth-lede">
         {t(
-          "本页只读：不改名次、不写数据。数字与相遇页同源，新指标都带样本量置信度。",
-          "Read-only: no ranks change and nothing is written. Numbers come from the same merge as the encounter page, and every new metric carries a sample-size confidence.",
+          "看看你们共同偏爱哪些作品，又在哪些作品上分歧最大。比较不会改变原有榜单。",
+          "Explore shared favorites and the works you ranked furthest apart. Both rankings stay intact.",
         )}
       </p>
     </header>
@@ -127,8 +127,8 @@ export function DepthCompareView({ profile, peer, t, navigateTo }: DepthCompareV
           <h2>{t("还没有可比较的两份榜单", "Nothing to compare yet")}</h2>
           <p>
             {t(
-              "先完成一次排序、或导入一份对照档案，再回来。",
-              "Finish a ranking or import a peer profile first.",
+              "去相遇页，选择自己的榜单并导入对方的榜单。",
+              "Choose your ranking and import a second one on the encounter page.",
             )}
           </p>
           <div className="action-row">

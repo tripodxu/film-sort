@@ -107,9 +107,18 @@ for (const [name, chunkPattern, mustStay] of [
 ]) {
   try {
     const context = await browser.newContext();
-    await context.route(chunkPattern, (route) => route.abort("failed"));
+    let intercepted = false;
+    await context.route(chunkPattern, (route) => {
+      intercepted = true;
+      return route.abort("failed");
+    });
     const page = await context.newPage();
     await page.goto(`${base}/`, { waitUntil: "domcontentloaded", timeout: 30000 });
+    if (name.startsWith("T3")) {
+      await page.locator(".cover-print").waitFor({ state: "visible" });
+      await page.locator(".cover-picker select").selectOption("plasma");
+      await page.locator(".orb-scene-fallback").waitFor({ state: "visible" });
+    }
     await page.waitForTimeout(4000); // 给懒加载失败留出抛错窗口
     const bodyText = await page.evaluate(() => document.body.innerText);
     const footerVisible = await page
@@ -118,7 +127,9 @@ for (const [name, chunkPattern, mustStay] of [
       .catch(() => false);
     const blank = bodyText.trim().length < 100;
     const errored = /Something went wrong/.test(bodyText);
-    if (!footerVisible || blank || errored) {
+    if (!intercepted) {
+      record(name, "fail", "没有拦截到目标模块请求");
+    } else if (!footerVisible || blank || errored) {
       await shot(page, name.replace(/\s/g, "_"));
       record(name, "fail", `footer=${footerVisible} blank=${blank} errorPage=${errored}`);
     } else {

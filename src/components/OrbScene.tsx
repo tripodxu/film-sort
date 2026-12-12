@@ -72,6 +72,7 @@ export function OrbScene() {
           palette,
         );
       } catch {
+        if (token !== mountToken) return;
         // 特效 chunk 加载失败（弱网 / 发版换代旧 hash 失效）不能变成
         // unhandled rejection，也不能让光球区剩一块透明空洞——退回 CSS 兜底背景，
         // 下次切换特效时自然重试。
@@ -86,6 +87,8 @@ export function OrbScene() {
       instance = next;
       currentEffectId = effectId;
       if (width > 0) instance.resize(width, height);
+      // 静态模式没有下一帧，异步实例就绪后补绘，否则只显示初始化时的空场景。
+      if (mediaQuery.matches) render();
     };
     void mountInstance();
 
@@ -101,6 +104,7 @@ export function OrbScene() {
         return;
       }
       instance?.applyPalette(readOrbPalette());
+      if (mediaQuery.matches && instance) render();
     };
     window.addEventListener("art-rank:theme-changed", onThemeChanged);
 
@@ -114,6 +118,7 @@ export function OrbScene() {
       camera.updateProjectionMatrix();
       renderer.setSize(width, height, false);
       instance?.resize(width, height);
+      if (mediaQuery.matches && instance) render();
     };
     const observer = new ResizeObserver(resize);
     observer.observe(host);

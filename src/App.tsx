@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowLeft, Github, Languages, UserRound, X } from "lucide-react";
+import { ArrowLeft, CircleHelp, Github, Languages, UserRound, X } from "lucide-react";
 
 import { mediaLabels, type MediaKind } from "./data/mediaKinds";
 import {
@@ -34,6 +34,7 @@ import { ArtworkDetail, type ArtworkDetailInfo } from "./components/ArtworkDetai
 import { IconButton } from "./views/IconButton";
 import { ThemeSwitcher } from "./components/ThemeSwitcher";
 import { applyTheme, readTheme } from "./lib/theme";
+import { useTheme } from "./lib/useTheme";
 import { HomeView } from "./views/HomeView";
 import { applyLayout, readLayout } from "./lib/layout";
 // 非首页的大视图按路由拆包(DeferredOrb 同款模式):大视图占主包大头,
@@ -139,6 +140,7 @@ export default function App() {
 }
 
 function AppShell() {
+  const modern = useTheme() === "modern";
   const {
     locale,
     setLocale,
@@ -262,6 +264,7 @@ function AppShell() {
   }, []);
 
   const [showGuide, setShowGuide] = useState(() => {
+    if (modern) return false;
     try {
       return !localStorage.getItem(GUIDE_DISMISSED_KEY);
     } catch {
@@ -1410,6 +1413,20 @@ function AppShell() {
     <div className="app-shell">
       <header className="topbar">
         <button className="wordmark" onClick={() => navigateTo("home")}>
+          {modern && (
+            <svg
+              className="brand-symbol"
+              aria-hidden="true"
+              viewBox="0 0 36 32"
+              width="32"
+              height="30"
+            >
+              <path
+                fill="currentColor"
+                d="M0 28 12 4h6L6 28zm9 0L21 4h6L15 28zm9 0L30 4h6L24 28z"
+              />
+            </svg>
+          )}
           ART<span>/</span>RANK
         </button>
         <nav aria-label={t("主导航", "Main navigation")}>
@@ -1463,10 +1480,7 @@ function AppShell() {
           </ErrorBoundary>
           <ThemeSwitcher zh={locale === "zh"} onNotice={setNotice} />
           <IconButton title={t("使用说明", "Guide")} onClick={() => setShowGuide(true)}>
-            ?
-            <span className="tooltip" role="tooltip">
-              {t("使用说明", "Guide")}
-            </span>
+            {modern ? <CircleHelp size={18} /> : "?"}
           </IconButton>
           <IconButton
             title={locale === "zh" ? "English" : "中文"}
@@ -1501,6 +1515,11 @@ function AppShell() {
             onClick={() => setAccountOpen(true)}
           >
             <UserRound size={18} />
+            {modern && (
+              <span className="account-label" aria-hidden="true">
+                {accountEmail ? t("账户", "Account") : t("登录", "Sign in")}
+              </span>
+            )}
             {accountToken && (
               <span
                 className="sync-dot"
@@ -1520,7 +1539,10 @@ function AppShell() {
           </IconButton>
         </div>
       </header>
-      <main className={`main view-${view}`}>
+      <main
+        className={`main view-${view}`}
+        data-medium={view === "source" || view === "setup" ? kind : undefined}
+      >
         {/* 滚动进度条（CSS scroll-driven）：现代层专属，全页面生效 */}
         <div className="md-progress" aria-hidden="true" />
         {view !== "home" && (

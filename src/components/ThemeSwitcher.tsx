@@ -3,12 +3,8 @@ import { Check, Palette, Plus, Trash2 } from "lucide-react";
 import { THEMES, applyTheme, readTheme } from "../lib/theme";
 import { LAYOUTS, applyLayout, readLayout, type LayoutId } from "../lib/layout";
 import { deleteCustomTheme, listCustomThemes, type CustomThemeMeta } from "../lib/themeRegistry";
-import {
-  listOrbEffects,
-  readOrbEffectId,
-  writeOrbEffectId,
-  notifyOrbEffectChanged,
-} from "../lib/orbEffects/registry";
+import { listOrbEffects, selectIntro } from "../lib/orbEffects/registry";
+import { useIntroId } from "../lib/useTheme";
 import { ThemeImportDialog } from "./ThemeImportDialog";
 
 // 顶栏主题切换器：调色板按钮 + 下拉菜单，复用 .rank-menu 玻璃面板样式
@@ -34,7 +30,7 @@ export function ThemeSwitcher({ zh, onNotice }: { zh: boolean; onNotice?: (m: st
   const [theme, setTheme] = useState<string>(() => readTheme());
   const [layout, setLayout] = useState<LayoutId>(() => readLayout());
   const [customs, setCustoms] = useState<CustomThemeMeta[]>(() => listCustomThemes());
-  const [orbEffect, setOrbEffect] = useState<string>(() => readOrbEffectId());
+  const orbEffect = useIntroId();
   const [importOpen, setImportOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -65,8 +61,6 @@ export function ThemeSwitcher({ zh, onNotice }: { zh: boolean; onNotice?: (m: st
   function pick(id: string) {
     setTheme(id);
     applyTheme(id);
-    // 主题推荐默认（P2）：无持久化 orb 选择时勾选跟随主题推荐（aurora→极光绸带）
-    setOrbEffect(readOrbEffectId());
     setOpen(false);
   }
 
@@ -77,9 +71,8 @@ export function ThemeSwitcher({ zh, onNotice }: { zh: boolean; onNotice?: (m: st
   }
 
   function pickOrbEffect(id: string) {
-    if (writeOrbEffectId(id)) {
-      setOrbEffect(id);
-      notifyOrbEffectChanged();
+    if (!selectIntro(id)) {
+      onNotice?.(t("无法保存开场设置。", "Could not save intro settings."));
     }
   }
 
@@ -218,6 +211,14 @@ export function ThemeSwitcher({ zh, onNotice }: { zh: boolean; onNotice?: (m: st
             role="group"
             aria-label={t("开场特效", "Intro effect")}
           >
+            {theme === "modern" &&
+              chip(
+                "collage",
+                <span className="theme-dot cover-dot" aria-hidden="true" />,
+                t("艺术拼贴", "Collage"),
+                orbEffect === "collage",
+                () => pickOrbEffect("collage"),
+              )}
             {listOrbEffects().map((effect) =>
               chip(
                 effect.id,
