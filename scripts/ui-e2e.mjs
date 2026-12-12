@@ -231,22 +231,26 @@ try {
       await navigator.serviceWorker.register("/sw.js");
     }
   });
-  // ready 在注册失败时可以永久挂起，轮询真实注册状态并限定等待时间。
+  // 等待 sw.js 在激活后通过 clients.claim() 接管当前页。使用同步谓词，
+  // 避免 waitForFunction 在异步查询返回 Promise 时就提前结束等待。
   await page.waitForFunction(
-    async () => (await navigator.serviceWorker.getRegistration())?.active?.state === "activated",
+    () => navigator.serviceWorker.controller?.state === "activated",
     undefined,
     { timeout: 30000 },
   );
-  await page.reload({ waitUntil: "load" });
-  await page.waitForTimeout(2500); // 给预缓存 install 收尾
+  await page.reload({ waitUntil: "load", timeout: 30000 });
+  // 本机资源加载很快，等首页懒加载稳定后再模拟断网，避免打断下一次导航。
+  // 官网有持续请求，不能把全站网络空闲作为离线用例的前提。
+  await page.waitForTimeout(2500);
   const controlled = await page.evaluate(() => Boolean(navigator.serviceWorker.controller));
 
   await context.setOffline(true);
-  const status = await page
-    .goto(`${base}/myself`, { waitUntil: "domcontentloaded", timeout: 20000 })
-    .then((response) => response?.status() ?? 0)
-    .catch(() => 0);
-  await page.waitForTimeout(2500);
+  const response = await page.goto(`${base}/myself`, {
+    waitUntil: "domcontentloaded",
+    timeout: 20000,
+  });
+  const status = response?.status() ?? 0;
+  await page.getByText("离线用例").first().waitFor({ state: "visible", timeout: 10000 });
   const text = await page.evaluate(() => document.body.innerText);
   const ok =
     controlled && status === 200 && !/Something went wrong/.test(text) && /离线用例/.test(text);
