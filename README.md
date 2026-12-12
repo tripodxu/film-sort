@@ -217,7 +217,7 @@ ART/RANK 把"从看过、读过、听过的作品里排出自己的 Top N"拆成
 - 支持 `prefers-reduced-motion` 无障碍设置。
 - 支持中英文双语切换。
 - PWA：可安装到主屏（`manifest.json` + 192/512/maskable 三档图标），生产域名注册 Service Worker，离线可打开全部应用内路由（策略见下文「缓存策略」）。
-- 弹窗统一走 `Modal` + `FocusTrap`：Esc 关闭、Tab 循环、aria-modal 语义；挂载时**优先聚焦对话框容器**并归零滚动位置（不把焦点丢给页脚首个按钮，否则长弹窗会打开即滚到底）。
+- 弹窗使用 `FocusTrap` 支持 Esc 关闭和 Tab 循环。普通 `Modal` 打开时聚焦对话框容器并归零滚动位置。作品详情打开时聚焦关闭按钮，资料载入后保留用户焦点。
 
 ---
 
@@ -263,7 +263,12 @@ npm test
 # 构建生产版本并用模拟接口验证账号、分享与排序交互（需 Playwright Chromium 或 Edge）
 npm run build
 npm run e2e:data
+
+# 在官网运行只读浏览器冒烟（含键盘焦点和离线访问）
+npm run e2e
 ```
+
+`npm run e2e -- http://127.0.0.1:8787` 可对本地 Worker 运行同一组检查。广场需要帖子才能验证焦点。仅在本机测试浏览器内，离线用例会主动注册构建后的 Service Worker。Vite 生产预览使用同源资源，避免 `Vary: Origin` 导致断网时缓存无法命中。
 
 线上详情检查单独运行。PowerShell 中执行 `$env:ART_RANK_LIVE_TESTS="1"`、`npm test -- --run src/content-intro.test.ts`，结束后用 `Remove-Item Env:ART_RANK_LIVE_TESTS` 还原。默认门禁跳过该组，避免将生产网络波动引入 CI。
 

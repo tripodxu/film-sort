@@ -3,6 +3,8 @@ import react from "@vitejs/plugin-react";
 
 export default defineConfig({
   plugins: [react()],
+  // 预览与生产一样同源提供资源。Vary: Origin 会让带 Origin 的模块请求错过 SW 预缓存。
+  preview: { cors: false },
   build: {
     target: "es2022",
     manifest: true,

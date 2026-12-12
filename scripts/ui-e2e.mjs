@@ -15,7 +15,7 @@
  *  T2 拦掉 SettingsMenu chunk ⇒ 页面不许白屏（ErrorBoundary 兜底，修复#1）
  *  T3 拦掉 OrbScene chunk ⇒ 装饰组件失败不许拖死首页（修复#5）
  *  T4 广场帖子点作品 ⇒ 详情弹窗数据到达后焦点不许被抢回关闭按钮（修复#2/#3）
- *     —— 广场没帖子或结构对不上时记 SKIP，不算失败。
+ *     —— 仅广场确实为空时记 SKIP，元素定位或焦点检查失败均报错。
  */
 import { mkdirSync } from "node:fs";
 import { chromium } from "playwright";
@@ -130,75 +130,64 @@ for (const [name, chunkPattern, mustStay] of [
   }
 }
 
-// ── T4：详情弹窗数据到达后焦点不被抢回（最佳努力，广场无帖则 SKIP）─────────
+// ── T4：键盘打开作品详情，响应到达时不抢焦点，关闭后归还给原作品 ──────
+const focusCheck = "T4 详情弹窗初始焦点、异步更新与关闭归还";
+const focusPage = await browser.newPage({ serviceWorkers: "block" });
 try {
-  const page = await browser.newPage();
-  await page.goto(`${base}/plaza`, { waitUntil: "domcontentloaded", timeout: 30000 });
-  await dismissGuide(page);
-  await page.waitForTimeout(4000);
-  // 帖子卡片：.plaza-sticker（role=button，onClick 跳 /plaza/<id>）
-  const sticker = page.locator(".plaza-sticker").first();
-  if (!(await sticker.isVisible().catch(() => false))) {
-    record("T4 详情弹窗焦点不回跳", "skip", "广场无帖子（.plaza-sticker 不存在）");
+  await focusPage.goto(`${base}/plaza`, { waitUntil: "domcontentloaded", timeout: 30000 });
+  await dismissGuide(focusPage);
+  // 加载中的骨架也有 .plaza-sticker，真正的帖子才有标题按钮。
+  const post = focusPage.locator(".plaza-sticker-link").first();
+  const empty = focusPage
+    .locator(".empty-state")
+    .filter({ hasText: /广场还没有内容|The plaza is empty/ });
+  await post.or(empty).first().waitFor({ state: "visible", timeout: 20000 });
+  if (await empty.isVisible()) {
+    record(focusCheck, "skip", "广场暂无帖子");
   } else {
-    await sticker.scrollIntoViewIfNeeded();
-    await sticker.click({ timeout: 5000 });
-    await page.waitForURL(/\/plaza\/\d+/, { timeout: 10000 });
-    await page.waitForTimeout(3000); // 等作品网格与海报图
-    const artwork = page.locator("main img").first();
-    if (!(await artwork.isVisible().catch(() => false))) {
-      record("T4 详情弹窗焦点不回跳", "skip", "帖子里没有可点的作品图");
-    } else {
-      await artwork.scrollIntoViewIfNeeded();
-      await artwork.click({ force: true, timeout: 5000 });
-      const dialog = page.locator('[role="dialog"][aria-modal="true"]').first();
-      await dialog.waitFor({ state: "visible", timeout: 10000 });
-      // 弹窗打开时 FocusTrap 把焦点放在关闭按钮上。loading 期弹窗里常常只有
-      // 这一个可聚焦元素（Tab 的循环逻辑会原地打转，焦点根本没离开）——
-      // 所以用 blur 直接把焦点摘到 body，模拟「用户把焦点挪走了」。
-      await page.waitForTimeout(400);
-      await page.evaluate(() => {
-        const dialogEl = document.querySelector('[role="dialog"][aria-modal="true"]');
-        const closeBtn = dialogEl?.querySelector('button[title="关闭"], button[title="Close"]');
-        // 确认焦点当时确实在关闭按钮上（FocusTrap 挂载焦点生效），再摘走
-        return closeBtn && document.activeElement === closeBtn
-          ? (closeBtn.blur(), "blurred-from-close")
-          : `unexpected-active:${document.activeElement?.tagName}`;
-      });
-      // 等详情数据到达（简介块出现 = loading 结束）；超时也继续——迟到响应
-      // 在 30s 内任何时刻到达都该不抢焦点。
-      await page
-        .waitForSelector('[role="dialog"] .detail-synopsis', { timeout: 15000 })
-        .catch(() => {});
-      await page.waitForTimeout(3000); // 给「数据到达那一刻的重渲染」留出抢焦点窗口
-      const state = await page.evaluate(() => {
-        const dialogEl = document.querySelector('[role="dialog"][aria-modal="true"]');
-        const active = document.activeElement;
-        const closeBtn = dialogEl?.querySelector('button[title="关闭"], button[title="Close"]');
-        return {
-          dialogStillOpen: Boolean(dialogEl),
-          loaded: Boolean(document.querySelector('[role="dialog"] .detail-synopsis')),
-          focusOnClose: Boolean(closeBtn && active === closeBtn),
-          activeTag: active?.tagName ?? "none",
-        };
-      });
-      if (!state.dialogStillOpen) {
-        record("T4 详情弹窗焦点不回跳", "fail", "弹窗被迟到响应顶掉或意外关闭");
-      } else if (state.focusOnClose) {
-        await shot(page, "T4_focus_stolen");
-        record("T4 详情弹窗焦点不回跳", "fail", "数据到达后焦点被抢回关闭按钮（修复#2/#3 回归）");
-      } else {
-        record(
-          "T4 详情弹窗焦点不回跳",
-          "pass",
-          `数据${state.loaded ? "已" : "未(15s内)"}到达，焦点停在 ${state.activeTag} 未被抢回`,
-        );
+    await post.click();
+    await focusPage.waitForURL(/\/plaza\/\d+/, { timeout: 10000 });
+    const poster = focusPage
+      .locator('.plaza-post-detail .ranking-card-poster[role="button"]')
+      .first();
+    const dialog = focusPage.locator(".detail-dialog");
+    const close = dialog.getByRole("button", { name: /^(关闭|Close)$/ });
+    // 先移开焦点再放行真实的详情请求，避免缓存命中时错过重渲染。
+    const release = Promise.withResolvers();
+    const detailUrl = /\/api\/[^/]+\/detail\?/;
+    await focusPage.route(detailUrl, async (route) => {
+      await release.promise;
+      await route.continue();
+    });
+    try {
+      await Promise.all([
+        focusPage.waitForRequest(detailUrl, { timeout: 20000 }),
+        poster.press("Enter", { timeout: 15000 }),
+      ]);
+      await close.and(focusPage.locator(":focus")).waitFor({ timeout: 5000 });
+      await close.blur();
+      if (await close.evaluate((button) => document.activeElement === button)) {
+        throw new Error("无法在详情请求期间移开关闭按钮的焦点");
       }
+    } finally {
+      release.resolve();
     }
+    const meta = dialog.locator(".detail-meta");
+    const noData = dialog.getByText(/暂时没有更多资料|No additional details were found/);
+    await meta.or(noData).first().waitFor({ state: "visible", timeout: 35000 });
+    if (await close.evaluate((button) => document.activeElement === button)) {
+      throw new Error("详情更新后焦点被抢回关闭按钮");
+    }
+    const loaded = await meta.isVisible();
+    await focusPage.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden", timeout: 3000 });
+    await poster.and(focusPage.locator(":focus")).waitFor({ timeout: 3000 });
+    record(focusCheck, "pass", loaded ? "详情数据已到达" : "已显示无资料提示");
   }
-  await page.close();
 } catch (error) {
-  record("T4 详情弹窗焦点不回跳", "skip", `结构对不上：${String(error).split("\n")[0]}`);
+  record(focusCheck, "fail", String(error).split("\n")[0]);
+} finally {
+  await focusPage.close();
 }
 
 // ── T5：离线 app shell（PWA Phase 8：预缓存产物后，没访问过的路由也要能开）──
@@ -235,11 +224,19 @@ try {
       }),
     );
   });
-  const swActive = await page.evaluate(async () => {
-    if (!("serviceWorker" in navigator)) return "unsupported";
-    const reg = await navigator.serviceWorker.ready.catch(() => null);
-    return reg?.active ? "active" : "none";
+  // main.tsx 在本机禁用自动注册。仅在隔离的本地测试上下文注册构建产物。
+  await page.evaluate(async () => {
+    if (!("serviceWorker" in navigator)) throw new Error("浏览器不支持 Service Worker");
+    if (["127.0.0.1", "localhost"].includes(location.hostname)) {
+      await navigator.serviceWorker.register("/sw.js");
+    }
   });
+  // ready 在注册失败时可以永久挂起，轮询真实注册状态并限定等待时间。
+  await page.waitForFunction(
+    async () => (await navigator.serviceWorker.getRegistration())?.active?.state === "activated",
+    undefined,
+    { timeout: 30000 },
+  );
   await page.reload({ waitUntil: "load" });
   await page.waitForTimeout(2500); // 给预缓存 install 收尾
   const controlled = await page.evaluate(() => Boolean(navigator.serviceWorker.controller));
@@ -252,16 +249,12 @@ try {
   await page.waitForTimeout(2500);
   const text = await page.evaluate(() => document.body.innerText);
   const ok =
-    swActive === "active" &&
-    controlled &&
-    status > 0 &&
-    !/Something went wrong/.test(text) &&
-    /离线用例/.test(text);
+    controlled && status === 200 && !/Something went wrong/.test(text) && /离线用例/.test(text);
   if (!ok) await shot(page, "T5_offline_failed");
   record(
     "T5 离线打开未访问过的路由（/myself）",
     ok ? "pass" : "fail",
-    `sw=${swActive} controlled=${controlled} status=${status} 画像可见=${/离线用例/.test(text)}`,
+    `sw=active controlled=${controlled} status=${status} 画像可见=${/离线用例/.test(text)}`,
   );
   await context.setOffline(false);
   await context.close();

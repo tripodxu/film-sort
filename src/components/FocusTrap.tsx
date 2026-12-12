@@ -73,7 +73,8 @@ export function FocusTrap({ children, onEscape }: { children: ReactNode; onEscap
     // 这个 overflow 容器直接滚到底部——用户一打开就从第 4 步开始看，前几步永远错过。
     // 聚焦容器还让读屏立刻念出 aria-labelledby 指向的标题。
     const dialog = el.querySelector<HTMLElement>('[role="dialog"]');
-    if (dialog && dialog.tabIndex === -1) {
+    // 普通 section 即使没有 tabindex，DOM 的 tabIndex 也返回 -1，此时 focus() 不生效。
+    if (dialog?.getAttribute("tabindex") === "-1") {
       dialog.focus();
       dialog.scrollTop = 0;
     } else {
