@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   chooseSide,
   createRankingState,
@@ -22,7 +22,14 @@ import {
   type MediaCollection,
   type MediaKind,
 } from "../data/mediaKinds";
-import { mergeRanking, toRankedItems, type ArtisticProfile, type RankingExport } from "./profile";
+import {
+  canAddRankings,
+  rankingLimitMessage,
+  mergeRanking,
+  toRankedItems,
+  type ArtisticProfile,
+  type RankingExport,
+} from "./profile";
 import { DRAFT_KEY, stored } from "./storageKeys";
 import {
   buildTasteContext,
@@ -62,12 +69,15 @@ export function loadDraft(): Draft | null {
 export function resolveRankingTabKey(
   profile: ArtisticProfile | null,
   kind: MediaKind,
-  collectionTitle?: string,
+  target?: string | RankingExport,
 ): string {
   if (!profile) return kind;
-  if (collectionTitle) {
+  if (target) {
+    // mergeRanking 会给重名榜单加后缀并重排媒介，items 仍指向原数组。
     const exactIdx = profile.rankings.findIndex(
-      (r) => r.kind === kind && r.collectionTitle === collectionTitle,
+      (r) =>
+        r.kind === kind &&
+        (typeof target === "string" ? r.collectionTitle === target : r.items === target.items),
     );
     if (exactIdx >= 0) return `${kind}-${exactIdx}`;
   }
@@ -109,6 +119,25 @@ export function useSortingSession(deps: SortingSessionDeps) {
   const [jevBusy, setJevBusy] = useState(false);
   const [search, setSearch] = useState("");
   const rankingSnapshots = useRef<string[]>([]);
+  const jevGeneration = useRef(0);
+  useLayoutEffect(() => {
+    setJevBusy(false);
+    return () => {
+      jevGeneration.current += 1;
+    };
+  }, [view, deps.accountToken, collection, selected]);
+
+  function hasRoom() {
+    const d = depsRef.current;
+    if (canAddRankings(d.getProfile())) return true;
+    d.setNotice(rankingLimitMessage(d.t));
+    return false;
+  }
+
+  function selectedWorks(list: MediaCollection) {
+    const ids = new Set(selected);
+    return list.works.filter((work) => ids.has(work.id));
+  }
 
   const comparison = ranking ? getCurrentComparison(ranking) : null;
   const progress = ranking ? getRankingProgress(ranking) : null;
@@ -116,12 +145,17 @@ export function useSortingSession(deps: SortingSessionDeps) {
     () => new Map(collection?.works.map((work) => [work.id, work]) ?? []),
     [collection],
   );
-  const collections = getCollectionsByKind(kind).filter((item) =>
-    [item.title, item.description, ...item.works.map((work) => work.title)]
-      .join(" ")
-      .toLowerCase()
-      .includes(search.toLowerCase()),
-  );
+  const collections = useMemo(() => {
+    const lists = getCollectionsByKind(kind);
+    if (!search) return lists;
+    const query = search.toLowerCase();
+    return lists.filter((item) =>
+      [item.title, item.description, ...item.works.map((work) => work.title)]
+        .join(" ")
+        .toLowerCase()
+        .includes(query),
+    );
+  }, [kind, search]);
 
   function openCollection(next: MediaCollection) {
     const d = depsRef.current;
@@ -136,8 +170,10 @@ export function useSortingSession(deps: SortingSessionDeps) {
   /** 仅保存不排序（setup 页）：把当前选中的作品按清单顺序存为画像榜单，不进比较流程 */
   function saveWithoutSorting() {
     const d = depsRef.current;
-    if (!collection) return;
-    const kept = collection.works.filter((w) => selected.includes(w.id));
+    if (!collection || !hasRoom()) return;
+    jevGeneration.current += 1;
+    setJevBusy(false);
+    const kept = selectedWorks(collection);
     if (kept.length < 1) {
       d.setNotice(d.t("请至少选择 1 件作品。", "Select at least 1 work."));
       return;
@@ -155,7 +191,7 @@ export function useSortingSession(deps: SortingSessionDeps) {
     };
     const mergedProfile = mergeRanking(d.getProfile(), result);
     d.persist(mergedProfile);
-    d.setActiveKind(resolveRankingTabKey(mergedProfile, collection.kind, result.collectionTitle));
+    d.setActiveKind(resolveRankingTabKey(mergedProfile, collection.kind, result));
     d.setNotice(
       merged > 0
         ? d.t(
@@ -172,14 +208,15 @@ export function useSortingSession(deps: SortingSessionDeps) {
 
   /** AI 快排(Jev):把选中作品交给决策模型预测完整顺序,直接成榜。 */
   async function startJevRanking() {
-    const d = depsRef.current;
-    if (!collection || selected.length < 2 || jevBusy) return;
+    if (!collection || selected.length < 2 || jevBusy || !hasRoom()) return;
+    const generation = ++jevGeneration.current;
+    const start = depsRef.current;
     const config = readTypesafeConfig();
-    const kept = collection.works.filter((work) => selected.includes(work.id));
+    const kept = selectedWorks(collection);
     setJevBusy(true);
     track("jev_rank_started", { mode: kind, item_count: kept.length });
     try {
-      const profile = d.getProfile();
+      const profile = start.getProfile();
       const result = await requestJevRanking(
         {
           kind: collection.kind,
@@ -191,14 +228,17 @@ export function useSortingSession(deps: SortingSessionDeps) {
             ...(work.year ? { year: work.year } : {}),
           })),
           ...(profile ? { profileContext: buildTasteContext(profile.rankings) } : {}),
-          locale: d.locale === "en" ? "en" : "zh",
+          locale: start.locale === "en" ? "en" : "zh",
         },
         config,
       );
+      if (generation !== jevGeneration.current) return;
+      const d = depsRef.current;
       if (!result.ok) {
         d.setNotice(jevFailureText(result, d.t));
         return;
       }
+      if (!hasRoom()) return;
       const byIndex = new Map(kept.map((work, index) => [index, work]));
       const ordered = result.order
         .map((index) => byIndex.get(index))
@@ -215,9 +255,7 @@ export function useSortingSession(deps: SortingSessionDeps) {
       };
       const mergedProfile = mergeRanking(d.getProfile(), resultExport);
       d.persist(mergedProfile);
-      d.setActiveKind(
-        resolveRankingTabKey(mergedProfile, collection.kind, resultExport.collectionTitle),
-      );
+      d.setActiveKind(resolveRankingTabKey(mergedProfile, collection.kind, resultExport));
       d.setNotice(
         d.t(
           `AI 快排完成:Jev 依据你的历史取舍预测了 ${items.length} 件作品的顺序(模型 ${result.model});可在榜单页「手动调整」。`,
@@ -232,17 +270,21 @@ export function useSortingSession(deps: SortingSessionDeps) {
         input_tokens: result.inputTokens,
       });
     } catch {
+      if (generation !== jevGeneration.current) return;
+      const d = depsRef.current;
       d.setNotice(d.t("AI 快排暂时不可用,请稍后再试。", "AI quick rank is unavailable right now."));
     } finally {
-      setJevBusy(false);
+      if (generation === jevGeneration.current) setJevBusy(false);
     }
   }
 
   // 排序模式由调用方（SetupView 的 rankMode state）显式传入，不再经 localStorage 中转
   function startRanking(mode: RankingMode) {
     const d = depsRef.current;
-    if (!collection || selected.length < 2) return;
-    const works = collection.works.filter((work) => selected.includes(work.id));
+    if (!collection || selected.length < 2 || !hasRoom()) return;
+    jevGeneration.current += 1;
+    setJevBusy(false);
+    const works = selectedWorks(collection);
     const rankMode: RankingMode = RANKING_MODES.includes(mode) ? mode : "classic";
     const next = createRankingState(
       works.map((work) => work.id),
@@ -270,6 +312,8 @@ export function useSortingSession(deps: SortingSessionDeps) {
   ) {
     const d = depsRef.current;
     if (!ranking || !collection || (ranking.completed && action !== "undo")) return;
+    // 恢复旧草稿、或中途云端恢复填满画像时，保留最后一次取舍前的草稿。
+    if (action !== "undo" && !hasRoom()) return;
     let next: RankingState;
     if (action === "undo") {
       if (rankingSnapshots.current.length > 0) {
@@ -306,7 +350,7 @@ export function useSortingSession(deps: SortingSessionDeps) {
       };
       const mergedProfile = mergeRanking(d.getProfile(), result);
       d.persist(mergedProfile);
-      d.setActiveKind(resolveRankingTabKey(mergedProfile, result.kind, result.collectionTitle));
+      d.setActiveKind(resolveRankingTabKey(mergedProfile, result.kind, result));
       setDraft(null);
       try {
         localStorage.removeItem(DRAFT_KEY);

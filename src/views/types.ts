@@ -44,7 +44,7 @@ export interface SourceViewProps {
   setSearch: (search: string) => void;
   colCount: number;
   changeCols: (n: number) => void;
-  collections: MediaCollection[];
+  collections: readonly MediaCollection[];
   openCollection: (collection: MediaCollection) => void;
   customItem: string;
   setCustomItem: (item: string) => void;

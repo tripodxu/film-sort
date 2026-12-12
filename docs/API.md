@@ -834,7 +834,7 @@ Choice 多选一（迭代 2/20 新增，用于「哪个候选才是用户要的�
 - `post_type` 必填（`ranking` 或 `profile`），否则 `400 invalid_post_type`
 - `items` 不能为空：`ranking` ≤300 件，`profile` ≤20 个榜单（每项须含 `items` 数组），编码后条数须在 1–300，否则 `400 invalid_items`
 - `collection_title` ≤200 字符（必填）、`description` ≤500 字符（可选）
-- `notes` 可为对象或字符串；字符串形式 ≤50000 字符
+- `notes` 接受批注对象或其 JSON 字符串，按 `shared/storedItem.ts` 的批注白名单保存。请求体上限 512 KB。
 - `is_public` 缺省为公开
 
 **响应：** `201`
@@ -846,7 +846,14 @@ Choice 多选一（迭代 2/20 新增，用于「哪个候选才是用户要的�
 
 编辑自己的帖子。需 Bearer Token + 帖子所有权。
 
-**请求体：** 同 POST，所有字段可选（未传则保留原值，服务端用 `COALESCE` 处理）。支持修改标题、描述、批注和排序（通过 `items` 传入新顺序）。此处的 `notes` 走 `cleanString`，只接受**字符串且 ≤2000 字符**（与 POST 的 50000 不同）；传对象、超长或空串都会按「未提供」处理，保留原值。
+所有编辑字段均可选，省略时保留原值。帖子类型不可修改。传入 `items` 时，榜单帖最多 300 件，画像帖最多 20 份榜单，编码后总作品数为 1–300。
+
+| 字段 | 更新 | 清空 | 拒绝 |
+|---|---|---|---|
+| `description` | 去除首尾空白后最多 500 字符 | `null` 或空白字符串 | 非字符串、过长或含非法控制字符返回 `400 invalid_description` |
+| `notes` | 批注对象或其 JSON 字符串，按白名单编码 | `null`、`{}` 或其空对象 JSON 字符串 | 数组、无效 JSON、非对象或非空但无有效批注返回 `400 invalid_notes` |
+
+请求体或编码后批注超过 512 KB 返回 `413`。
 
 **响应：**
 ```json
@@ -1043,7 +1050,7 @@ OAuth 回调。校验 `state` 与 `oauth_state` Cookie 一致（CSRF），自动
 
 保存画像。需 Bearer Token。
 
-**请求体：** `{ "profile": <ArtisticProfile>, "notes"?: { ... } }` —— 画像在 `profile` 字段里，**不是**整个请求体。原始请求体 ≤512 KB，编码后的画像 JSON 同样 ≤512 KB（超出 `413 profile_too_large`）。
+**请求体：** `{ "profile": <ArtisticProfile>, "notes"?: { ... } }` —— 画像在 `profile` 字段里，**不是**整个请求体。原始请求体 ≤512 KB，编码后的画像 JSON 同样 ≤512 KB（超出 `413 profile_too_large`）。省略 `notes` 保留原批注，传入 `{}` 清空，传入 `null` 或非对象则返回 `400 invalid_notes`。
 
 **响应：**
 ```json
@@ -1235,7 +1242,7 @@ OAuth 回调。校验 `state` 与 `oauth_state` Cookie 一致（CSRF），自动
   "edits": [{ "action": "reorder", "detail": "把《X》移到第 2 位" }] }
 ```
 
-`action` ∈ `reorder|add|remove|sync|meta|hide|restore`（≤40 字符，非字符串或超长的条目会被丢弃），`detail` ≤300。最多 50 条/次。仅作者；未提供字段用 COALESCE 保留原值。
+`action` ∈ `reorder|add|remove|sync|meta|hide|restore`（≤40 字符，非字符串或超长的条目会被丢弃），`detail` ≤300。最多 50 条/次。仅作者可编辑，未提供字段保留原值。显式清空规则见上文同一端点。
 
 ### GET /api/plaza/posts/:id/edits
 

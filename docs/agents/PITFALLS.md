@@ -79,6 +79,9 @@
 | 3.12 | `/api/other/detail` 冷缓存挂 45–60s 不返回，同一名称 1.2s / 45s / 60s 交替 | 维基取图是**多条串行链**（zh/en × 三轮搜索 + 海报侧 5 档兜底），单跳 8–9s，上游抖动时没有总预算 | 整条链给**总预算**：接口层 25s/15s → `504 upstream_timeout` + `no-store`；海报层 25s → `throttled`（15s），**不许记 `absent`**（24h）。见 `worker/deadline.ts`、`T-20261029-DEADLINE` |
 | 3.13 | `npm run gates` 随机红，或「绿了但少跑 123 条用例」 | Vitest 并行时两个 worker 同时写同一个大模块的 SSR 缓存（实测恒为 `worker/other.test.ts`），Windows 第二次 `open` 报 `EPERM ... ssr/<hash>`，该文件整份被丢 | `scripts/gates.mjs` 命中该特征自动 `--no-file-parallelism` 串行重试一次；**发现测试条数突然变少先查这条**（并行 843 / 串行 966） |
 | 3.14 | 扫码风控后仍轮询、慢响应重复确认、断开失败却提示已删除、旧二维码覆盖新二维码 | 把 `risk` 漏出终态；`setInterval` 不等待异步任务；只 catch 网络错误却不看 `response.ok`；发码无代际 | 终态集中判定；轮询 `inFlight + finally + timeout`；断开只认 2xx 且失败提前返回；发码 / 关闭统一代际守卫。见 `usePlatformConnect.test.ts` |
+| 3.15 | 关闭冲突弹窗后切后台仍然上传，或慢写期间第二次保存提交旧值 | 生命周期事件绕过只约束防抖的开关，排队重试复用首次渲染闭包 | 只由核对成功的会话持有写队列，每轮读取最新状态。用 `npm run e2e:data` 验证等待、取消、联网和退出 |
+| 3.16 | 广场清空描述或批注后仍展示旧内容 | `COALESCE` 无法区分缺省与主动置空 | 先检查字段是否存在，再区分合法空值和无效数据。用 `worker/plazaSqlite.test.ts` 验证实际落库结果 |
+| 3.17 | 接口测试无论联网与否始终跳过 | `describe.skipIf` 在收集阶段取值，早于 `beforeAll` | 收集阶段读取 `ART_RANK_LIVE_TESTS`，显式开启后在套件内检查可用性 |
 
 ---
 

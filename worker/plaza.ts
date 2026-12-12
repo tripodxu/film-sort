@@ -63,6 +63,7 @@ function parseVisibility(value: unknown): 0 | 1 | undefined | null {
 
 /** 分页参数：Infinity/NaN 等非有限数回落默认值；有限值收敛到 [min,max] 内的整数。 */
 function finiteIntParam(value: string | null, fallback: number, min: number, max: number): number {
+  if (!value?.trim()) return fallback;
   const parsed = Number(value);
   if (!Number.isFinite(parsed)) return fallback;
   return Math.min(max, Math.max(min, Math.floor(parsed)));
@@ -120,9 +121,9 @@ export async function plazaRoute(request: Request, env: Env): Promise<Response> 
 
     const rows = await env.DB.prepare(
       `SELECT p.id, p.user_id, p.post_type, p.kind, p.collection_title, p.description, p.item_count, p.like_count, p.comment_count, p.is_public, p.created_at, p.updated_at, u.nickname,
-        json_extract(p.items, '$[0]') AS item0,
-        json_extract(p.items, '$[1]') AS item1,
-        json_extract(p.items, '$[2]') AS item2,
+        json_extract(p.items, CASE WHEN p.post_type = 'profile' THEN '$[0].items[0]' ELSE '$[0]' END) AS item0,
+        json_extract(p.items, CASE WHEN p.post_type = 'profile' THEN '$[1].items[0]' ELSE '$[1]' END) AS item1,
+        json_extract(p.items, CASE WHEN p.post_type = 'profile' THEN '$[2].items[0]' ELSE '$[2]' END) AS item2,
         (SELECT COUNT(*) FROM json_each(COALESCE(p.notes, '{}'))) AS note_count
       FROM plaza_posts p LEFT JOIN user_accounts u ON p.user_id = u.id${whereSql}${orderSql} LIMIT ? OFFSET ?`,
     )
@@ -146,13 +147,8 @@ export async function plazaRoute(request: Request, env: Env): Promise<Response> 
             return null;
           }
         };
-        const pieces = [item0, item1, item2].filter(Boolean);
-        // ranking 帖的前三名就是作品；profile 帖的前三名取各榜单的第一件作品
-        const topItems = (
-          r.post_type === "profile"
-            ? pieces.map(parse).map((ranking) => ranking?.items?.[0])
-            : pieces.map(parse)
-        ).filter(Boolean);
+        // 画像帖只从 D1 取前三个榜单的首件作品，避免传输、解析三份完整榜单。
+        const topItems = [item0, item1, item2].map(parse).filter(Boolean);
         return { ...rest, top_items: topItems, is_author: !!viewer && viewer.id === r.user_id };
       }),
       page,
@@ -348,12 +344,25 @@ export async function plazaRoute(request: Request, env: Env): Promise<Response> 
     const kind = cleanString(body.kind, 20);
     const collectionTitle = cleanString(body.collection_title, 200);
     const description = cleanString(body.description, 500);
-    // 与创建路径同一白名单口径；COALESCE 更新，null 表示不改。
-    let notes: string | null | undefined;
-    if (body.notes !== undefined) {
-      const notesEncoded = encodeStoredNotes(body.notes);
-      if (!notesEncoded.ok) return json({ error: "notes_too_large" }, 413);
-      notes = notesEncoded.json;
+    // 缺省表示不改。显式空值表示撤下公开内容，非法输入不能误清空。
+    const hasDescription = Object.hasOwn(body, "description");
+    if (
+      hasDescription &&
+      body.description !== null &&
+      (typeof body.description !== "string" || (body.description.trim() && !description))
+    ) {
+      return json({ error: "invalid_description" }, 400);
+    }
+    const hasNotes = Object.hasOwn(body, "notes");
+    let notes: string | null = null;
+    if (hasNotes && body.notes !== null) {
+      const value = typeof body.notes === "string" ? readBodyObject(body.notes) : body.notes;
+      if (!value || typeof value !== "object" || Array.isArray(value))
+        return json({ error: "invalid_notes" }, 400);
+      const encoded = encodeStoredNotes(value);
+      if (!encoded.ok) return json({ error: "notes_too_large" }, 413);
+      if (!encoded.count && Object.keys(value).length) return json({ error: "invalid_notes" }, 400);
+      notes = encoded.json;
     }
     const visibility = parseVisibility(body.is_public);
     if (visibility === null) return json({ error: "invalid_is_public" }, 400);
@@ -365,9 +374,9 @@ export async function plazaRoute(request: Request, env: Env): Promise<Response> 
     let itemsJson: string | undefined;
     let itemCount: number | undefined;
     if (Array.isArray(body.items)) {
-      if (body.items.length < 1 || body.items.length > 300)
-        return json({ error: "invalid_items" }, 400);
       const effectiveType = postType ?? existing.post_type;
+      if (body.items.length < 1 || body.items.length > (effectiveType === "profile" ? 20 : 300))
+        return json({ error: "invalid_items" }, 400);
       const encoded =
         effectiveType === "profile"
           ? encodeStoredRankings(body.items)
@@ -382,17 +391,17 @@ export async function plazaRoute(request: Request, env: Env): Promise<Response> 
       itemCount = encoded.count;
     }
 
-    // D1 bind 不接受 undefined：未提供的字段统一转 null，由 COALESCE 保留原值
+    // SQL 中只切换固定列名或占位符，所有外部值仍走 bind。
     await env.DB.prepare(
-      `UPDATE plaza_posts SET post_type = COALESCE(?, post_type), kind = COALESCE(?, kind), collection_title = COALESCE(?, collection_title), description = COALESCE(?, description), items = COALESCE(?, items), notes = COALESCE(?, notes), item_count = COALESCE(?, item_count), is_public = COALESCE(?, is_public), updated_at = datetime('now') WHERE id = ?`,
+      `UPDATE plaza_posts SET post_type = COALESCE(?, post_type), kind = COALESCE(?, kind), collection_title = COALESCE(?, collection_title), description = ${hasDescription ? "?" : "description"}, items = COALESCE(?, items), notes = ${hasNotes ? "?" : "notes"}, item_count = COALESCE(?, item_count), is_public = COALESCE(?, is_public), updated_at = datetime('now') WHERE id = ?`,
     )
       .bind(
         postType ?? null,
         kind ?? null,
         collectionTitle ?? null,
-        description ?? null,
+        ...(hasDescription ? [description] : []),
         itemsJson ?? null,
-        notes ?? null,
+        ...(hasNotes ? [notes] : []),
         itemCount ?? null,
         isPublic ?? null,
         postId,
@@ -516,35 +525,22 @@ export async function plazaRoute(request: Request, env: Env): Promise<Response> 
     // 条件写入 + 计数重算同 batch（复审 #5）：行变更与计数同生共死，
     // 计数按剩余行数重算而非 ±1——中途失败不再产生永久漂移。
     const db = env.DB;
-    const claimed = await db
-      .prepare("INSERT OR IGNORE INTO plaza_likes (post_id, user_id) VALUES (?, ?)")
-      .bind(postId, user.id)
-      .run();
-    if (claimed.meta.changes === 1) {
-      await db.batch([
-        db
-          .prepare(
-            "UPDATE plaza_posts SET like_count = (SELECT COUNT(*) FROM plaza_likes WHERE post_id = plaza_posts.id) WHERE id = ?",
-          )
-          .bind(postId),
-      ]);
-      return json({ liked: true });
-    }
-    const removed = await db
-      .prepare("DELETE FROM plaza_likes WHERE post_id = ? AND user_id = ?")
-      .bind(postId, user.id)
-      .run();
-    if (removed.meta.changes === 1) {
-      await db.batch([
-        db
-          .prepare(
-            "UPDATE plaza_posts SET like_count = (SELECT COUNT(*) FROM plaza_likes WHERE post_id = plaza_posts.id) WHERE id = ?",
-          )
-          .bind(postId),
-      ]);
-      return json({ liked: false });
-    }
-    // 并发下另一请求刚完成翻转：幂等回落当前状态
+    const recount = db
+      .prepare(
+        "UPDATE plaza_posts SET like_count = (SELECT COUNT(*) FROM plaza_likes WHERE post_id = plaza_posts.id) WHERE id = ?",
+      )
+      .bind(postId);
+    const [claimed] = await db.batch([
+      db
+        .prepare("INSERT OR IGNORE INTO plaza_likes (post_id, user_id) VALUES (?, ?)")
+        .bind(postId, user.id),
+      recount,
+    ]);
+    if (claimed.meta.changes === 1) return json({ liked: true });
+    await db.batch([
+      db.prepare("DELETE FROM plaza_likes WHERE post_id = ? AND user_id = ?").bind(postId, user.id),
+      recount,
+    ]);
     return json({ liked: false });
   }
 

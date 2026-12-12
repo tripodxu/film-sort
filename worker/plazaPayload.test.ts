@@ -168,15 +168,15 @@ describe("PUT /api/plaza/posts/:id —— 编辑帖子不可能把海报地址�
 
     const update = writes.find((write) => /UPDATE plaza_posts/.test(write.sql));
     expect(update).toBeDefined();
-    // 绑定顺序：post_type, kind, collection_title, description, items, notes, item_count, is_public, id
-    const itemsJson = String(update!.args[4]);
+    // 未提交 description / notes，两列保持原值，无需占位符。
+    const itemsJson = String(update!.args[3]);
     expect(itemsJson).not.toContain("posterUrls");
     expect(itemsJson).not.toContain("cacheKey");
     expect(JSON.parse(itemsJson)).toEqual([
       { id: "a", title: "童话", rank: 1 },
       { id: "b", title: "此情可待", rank: 2 },
     ]);
-    expect(update!.args[6]).toBe(2);
+    expect(update!.args[4]).toBe(2);
   });
 
   it("全部条目非法时返回 400，而不是把 items 写成空数组", async () => {

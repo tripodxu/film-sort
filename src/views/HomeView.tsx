@@ -419,6 +419,7 @@ export function HomeView({
                                   <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
                                     <input
                                       type="text"
+                                      maxLength={160}
                                       value={editingRankTitle}
                                       onChange={(e) => setEditingRankTitle(e.target.value)}
                                       onKeyDown={(e) => {

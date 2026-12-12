@@ -6,6 +6,8 @@ import {
   type MediaKind,
 } from "../data/mediaKinds";
 import {
+  canAddRankings,
+  rankingLimitMessage,
   dedupeByTitle,
   mergeRanking,
   toRankedItems,
@@ -31,7 +33,7 @@ export interface CollectionImporterDeps {
   resolveRankingTabKey: (
     profile: ArtisticProfile | null,
     kind: MediaKind,
-    collectionTitle?: string,
+    target?: string | RankingExport,
   ) => string;
 }
 
@@ -181,6 +183,10 @@ export function useCollectionImporter(deps: CollectionImporterDeps) {
       );
       return;
     }
+    if (!canAddRankings(d.getProfile())) {
+      d.setNotice(rankingLimitMessage(d.t));
+      return;
+    }
     const canSyncCloud = items.length >= 2;
     const ranking: RankingExport = {
       version: 1,
@@ -193,7 +199,7 @@ export function useCollectionImporter(deps: CollectionImporterDeps) {
     };
     const mergedProfile = mergeRanking(d.getProfile(), ranking);
     d.persist(mergedProfile);
-    d.setActiveKind(d.resolveRankingTabKey(mergedProfile, kind, ranking.collectionTitle));
+    d.setActiveKind(d.resolveRankingTabKey(mergedProfile, kind, ranking));
     if (canSyncCloud) {
       void d.saveCollectionCloud({
         id: `custom-${kind}-${crypto.randomUUID()}`,

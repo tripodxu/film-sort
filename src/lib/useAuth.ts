@@ -1,7 +1,13 @@
 import { useState, useEffect, useRef, useCallback } from "react";
-import { parseProfile, type ArtisticProfile } from "./profile";
-import { readNotes, writeNotes } from "./notes";
-import { buildProfileSyncBody, isCurrentGeneration } from "./profileSync";
+import {
+  canAddRankings,
+  mergeProfiles,
+  rankingLimitMessage,
+  parseProfile,
+  type ArtisticProfile,
+} from "./profile";
+import { mergeProfileNotes, reconcileCloudNotes, writeNotes } from "./notes";
+import { buildProfileSyncBody, createProfileWriter, isCurrentGeneration } from "./profileSync";
 import { ACCOUNT_TOKEN_KEY, clearUserSessionStorage, stored } from "./storageKeys";
 
 /** 账号请求超时：弱网/上游挂起时不能永久 pending（前端存量缺陷收口 2026-10-29）。 */
@@ -57,7 +63,6 @@ export function useAuth(deps: Omit<AuthDeps, "setDraft"> & { setDraft?: (d: unkn
   const [accountToken, setAccountToken] = useState(() => stored(ACCOUNT_TOKEN_KEY) ?? "");
   const tokenRef = useRef(accountToken);
   tokenRef.current = accountToken;
-  const currentToken = () => tokenRef.current || stored(ACCOUNT_TOKEN_KEY) || "";
   const [authMode, setAuthMode] = useState<"login" | "register" | "reset">("login");
   const [authEmail, setAuthEmail] = useState("");
   const [authPassword, setAuthPassword] = useState("");
@@ -69,147 +74,219 @@ export function useAuth(deps: Omit<AuthDeps, "setDraft"> & { setDraft?: (d: unkn
   const [editingNickname, setEditingNickname] = useState(false);
   const [editNicknameValue, setEditNicknameValue] = useState("");
   const [syncStatus, setSyncStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
-  /** 冲突携带云端画像 + 云端批注：「使用云端数据」时两者原子替换本地状态（DATA-04）。 */
+  const [busy, setBusy] = useState(false);
   const [cloudConflict, setCloudConflict] = useState<{
     profile: ArtisticProfile;
     notes: Record<string, string>;
+    generation: number;
+    beforeNotes: Record<string, string>;
   } | null>(null);
-  const [busy, setBusy] = useState(false);
-  /** 会话水合门：云端恢复完成前禁止自动 PUT，防止本地旧画像覆盖云端（DATA-04）。 */
-  const [cloudHydrated, setCloudHydrated] = useState(false);
-
-  const syncTimer = useRef<number | null>(null);
-  const syncing = useRef(false);
-  const syncPending = useRef(false);
-  const syncKeepalivePending = useRef(false);
-  /** 会话代际：登录/登出/手动加载都会自增；在途响应只有代际匹配才允许落地。 */
   const sessionGeneration = useRef(0);
-  const activeSync = useRef<AbortController | null>(null);
   const activeHydration = useRef<AbortController | null>(null);
+  const retryRead = useRef(false);
+  const loggingOut = useRef(false);
+  // 只有成功读取且完成冲突处理的当前账号才有写队列。事件监听器也必须经过这里。
+  const writerRef = useRef<ReturnType<typeof createProfileWriter> | null>(null);
+  const [readyToken, setReadyToken] = useState("");
 
-  const syncProfile = useCallback(async (keepalive: boolean) => {
-    const d = depsRef.current;
-    const token = currentToken();
-    const profile = d.getProfile();
-    if (!token || !profile) return;
-    if (syncing.current) {
-      syncPending.current = true;
-      syncKeepalivePending.current ||= keepalive;
-      return;
-    }
-    syncing.current = true;
-    setSyncStatus("saving");
-    const controller = new AbortController();
-    activeSync.current = controller;
-    try {
-      do {
-        if (controller.signal.aborted) break;
-        syncPending.current = false;
-        const currentKeepalive = syncKeepalivePending.current || keepalive;
-        syncKeepalivePending.current = false;
-        const next = d.namedProfile();
-        if (!next) break;
-        // 批注随每次同步显式携带（含空对象）：清空批注后自动同步才能把清空落到云端
-        //（旧代码按 hasAnyNotes 省略字段，云端永远保留旧批注，findings DATA-03）。
-        const ok = (
-          await authFetch("/api/account/profile", {
-            method: "PUT",
-            headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-            body: JSON.stringify(buildProfileSyncBody(next, d.getNotes(), true)),
-            keepalive: currentKeepalive,
-            signal: controller.signal,
-          })
-        ).ok;
-        setSyncStatus(ok ? "saved" : "error");
-        if (!ok) break;
-      } while (syncPending.current);
-    } catch {
-      // 登出触发的中止不是错误；其余失败保留 error 状态。
-      if (!controller.signal.aborted) setSyncStatus("error");
-    } finally {
-      if (activeSync.current === controller) activeSync.current = null;
-      syncing.current = false;
-    }
-  }, []);
-
-  const accountLoad = useCallback(async (autoApply: boolean) => {
-    const d = depsRef.current;
-    const token = currentToken();
-    if (!token) return;
-    const generation = ++sessionGeneration.current;
+  const stopSync = useCallback(() => {
+    writerRef.current?.close();
+    writerRef.current = null;
     activeHydration.current?.abort();
-    const controller = new AbortController();
-    activeHydration.current = controller;
-    setBusy(true);
-    try {
-      const response = await authFetch("/api/account/profile", {
-        headers: { authorization: `Bearer ${token}` },
-        signal: controller.signal,
-      });
-      if (!response.ok) throw new Error();
-      const data = (await response.json()) as {
-        email: string;
-        nickname?: string;
-        profile: unknown;
-        notes?: Record<string, string>;
-      };
-      // 代际失配：期间发生了登录/登出/更新的加载，旧响应不得落地（DATA-04）。
-      if (!isCurrentGeneration(sessionGeneration.current, generation)) return;
-      if (data.email) setAccountEmail(data.email);
-      if (data.nickname) setAccountNickname(data.nickname);
-      if (data.profile) {
-        const parsed = parseProfile(data.profile);
-        if (autoApply && !d.getProfile()) {
-          d.persist(parsed);
-          d.setNotice(d.t("已从云端恢复画像。", "Profile restored from cloud."));
-        } else if (!autoApply) {
-          d.persist(parsed);
-          d.setNotice(d.t("已从云端同步画像。", "Profile synced from cloud."));
-        }
-      }
-      if (data.notes && typeof data.notes === "object") {
-        const merged = { ...d.getNotes(), ...data.notes };
-        d.setNotes(merged);
-        writeNotes(merged);
-      }
-    } catch {
-      if (!autoApply && !controller.signal.aborted)
-        d.setNotice(d.t("读取失败，请重新登录。", "Failed to load. Please sign in again."));
-    } finally {
-      // 旧代际的请求被新加载中止时，不能把新加载的 busy 态清掉。
-      if (isCurrentGeneration(sessionGeneration.current, generation)) setBusy(false);
-    }
+    retryRead.current = false;
+    setReadyToken("");
+    setCloudConflict(null);
+    setSyncStatus("idle");
   }, []);
+
+  const enableSync = useCallback(
+    (token: string, cloud: ArtisticProfile | null, cloudNotes: Record<string, string>) => {
+      const generation = sessionGeneration.current;
+      const current = () =>
+        token === tokenRef.current && isCurrentGeneration(sessionGeneration.current, generation);
+      writerRef.current = createProfileWriter(
+        () => {
+          const d = depsRef.current;
+          const next = d.namedProfile();
+          return next && current() ? buildProfileSyncBody(next, d.getNotes(), true) : null;
+        },
+        async (body, keepalive, signal) =>
+          (
+            await authFetch("/api/account/profile", {
+              method: "PUT",
+              headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+              body,
+              keepalive,
+              signal,
+            })
+          ).ok,
+        (status) => {
+          if (current()) setSyncStatus(status);
+        },
+        cloud ? buildProfileSyncBody(cloud, cloudNotes, true) : undefined,
+      );
+      setReadyToken(token);
+    },
+    [],
+  );
+
+  const accountLoad = useCallback(
+    async (autoApply: boolean) => {
+      const token = tokenRef.current;
+      if (!token || loggingOut.current) return;
+      const generation = ++sessionGeneration.current;
+      stopSync();
+      const controller = new AbortController();
+      activeHydration.current = controller;
+      const current = () =>
+        !controller.signal.aborted &&
+        token === tokenRef.current &&
+        isCurrentGeneration(sessionGeneration.current, generation);
+      const before = depsRef.current;
+      if (!autoApply) setBusy(true);
+      try {
+        const response = await authFetch("/api/account/profile", {
+          headers: { authorization: `Bearer ${token}` },
+          signal: controller.signal,
+        });
+        if (!current()) return;
+        if (response.status === 401) {
+          setAccountToken("");
+          setAccountEmail("");
+          setAccountNickname("");
+          try {
+            localStorage.removeItem(ACCOUNT_TOKEN_KEY);
+          } catch {}
+          return;
+        }
+        if (!response.ok) throw new Error();
+        const data = (await response.json()) as {
+          email: string;
+          nickname?: string;
+          profile: unknown;
+          notes?: Record<string, string>;
+          updatedAt?: string | null;
+        };
+        if (!current()) return;
+        // 只有显式空画像且无已保存记录才代表新账号。异常响应不能授权覆盖。
+        if (
+          typeof data?.email !== "string" ||
+          !data.email ||
+          (data.profile === null && data.updatedAt) ||
+          (data.notes !== undefined &&
+            (!data.notes ||
+              typeof data.notes !== "object" ||
+              Array.isArray(data.notes) ||
+              Object.values(data.notes).some((v) => typeof v !== "string")))
+        )
+          throw new Error();
+        // 账号信息可独立展示，画像无法解析时仍允许用户重试或退出。
+        setAccountEmail(data.email);
+        setAccountNickname(data.nickname ?? data.email.split("@")[0]);
+        const cloud = data.profile === null ? null : parseProfile(data.profile);
+        const cloudNotes = data.notes ?? {};
+        const d = depsRef.current;
+        const local = d.getProfile();
+        const changed = before.profile !== d.profile || before.notes !== d.notes;
+        if (changed && !local && before.profile) throw new Error();
+        const beforeNotes = before.getNotes();
+        const reconciled = reconcileCloudNotes(beforeNotes, d.getNotes(), cloudNotes);
+        if (
+          cloud &&
+          local &&
+          (autoApply || changed) &&
+          (JSON.stringify(local) !== JSON.stringify(cloud) || reconciled.conflict)
+        ) {
+          // 未选择前两份批注也必须各自保留。
+          setCloudConflict({ profile: cloud, notes: cloudNotes, generation, beforeNotes });
+          return;
+        }
+        if (cloud && (!local || !autoApply)) {
+          d.persist(cloud);
+          d.setNotice(d.t("已从云端恢复画像和批注。", "Profile and notes restored from cloud."));
+        }
+        if (cloud) {
+          const restored = !autoApply && !changed ? cloudNotes : reconciled.notes;
+          d.setNotes(restored);
+          writeNotes(restored);
+        }
+        enableSync(token, cloud, cloudNotes);
+      } catch {
+        if (!current()) return;
+        retryRead.current = true;
+        setSyncStatus("error");
+        const d = depsRef.current;
+        d.setNotice(
+          d.t(
+            "读取云端失败，已暂停同步。请在账号菜单重试。",
+            "Cloud read failed. Sync paused. Retry in the account menu.",
+          ),
+        );
+      } finally {
+        if (current() && !autoApply) setBusy(false);
+      }
+    },
+    [enableSync, stopSync],
+  );
+
+  const resolveCloudConflict = useCallback(
+    (choice: "cloud" | "merge" | "cancel") => {
+      if (!cloudConflict || cloudConflict.generation !== sessionGeneration.current) return;
+      const d = depsRef.current;
+      const local = d.getProfile();
+      const cloud = cloudConflict.profile;
+      if (choice === "cancel") {
+        setCloudConflict(null);
+        d.setNotice(
+          d.t("已暂停同步。可在账号菜单重新选择。", "Sync paused. Retry in the account menu."),
+        );
+        return;
+      }
+      const merge = choice === "merge" && local !== null;
+      const append = merge && JSON.stringify(local) !== JSON.stringify(cloud);
+      if (append && !canAddRankings(cloud, local.rankings.length)) {
+        d.setNotice(rankingLimitMessage(d.t));
+        return;
+      }
+      const next = append ? mergeProfiles(cloud, local) : cloud;
+      const nextNotes = append
+        ? mergeProfileNotes(local, next, d.getNotes(), cloudConflict.notes)
+        : merge
+          ? reconcileCloudNotes(cloudConflict.beforeNotes, d.getNotes(), cloudConflict.notes).notes
+          : cloudConflict.notes;
+      d.persist(next);
+      d.setNotes(nextNotes);
+      writeNotes(nextNotes);
+      setCloudConflict(null);
+      enableSync(tokenRef.current, cloud, cloudConflict.notes);
+      d.setNotice(
+        merge
+          ? d.t("已合并，正在同步到云端。", "Merged. Syncing to cloud.")
+          : d.t("已使用云端数据。", "Cloud data applied."),
+      );
+    },
+    [cloudConflict, enableSync],
+  );
 
   const accountSave = useCallback(async () => {
-    const d = depsRef.current;
-    const token = currentToken();
-    if (!token) {
-      d.setNotice(d.t("请先登录。", "Please sign in first."));
-      return;
-    }
-    const next = d.namedProfile();
-    if (!next) return;
+    if (loggingOut.current) return;
+    const writer = writerRef.current;
+    // 取消冲突或读取失败后，手动重试先取回云端，不能直接用本地覆盖。
+    if (!writer) return accountLoad(true);
     setBusy(true);
-    try {
-      // 显式保存表达完整的本地状态：批注始终携带（含空对象=清空云端批注）。
-      const response = await authFetch("/api/account/profile", {
-        method: "PUT",
-        headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-        body: JSON.stringify(buildProfileSyncBody(next, d.getNotes(), true)),
-      });
-      if (!response.ok) throw new Error();
-      d.persist(next);
-      setSyncStatus("saved");
-      d.setNotice(d.t("画像已保存到云端。", "Profile saved to cloud."));
-    } catch {
-      d.setNotice(
-        d.t("同步失败，本地画像仍然保留。", "Sync failed. Your local profile is still available."),
-      );
-    } finally {
-      setBusy(false);
-    }
-  }, []);
+    const ok = await writer.save("manual");
+    if (writer !== writerRef.current || loggingOut.current) return;
+    setBusy(false);
+    const d = depsRef.current;
+    d.setNotice(
+      ok
+        ? d.t("画像已保存到云端。", "Profile saved to cloud.")
+        : d.t(
+            "同步失败，本地画像仍然保留。",
+            "Sync failed. Your local profile is still available.",
+          ),
+    );
+  }, [accountLoad]);
 
   // 验证码下发（注册/修改密码共用）——60s 倒计时防连点
   useEffect(() => {
@@ -327,8 +404,9 @@ export function useAuth(deps: Omit<AuthDeps, "setDraft"> & { setDraft?: (d: unkn
   const saveNickname = useCallback(async () => {
     const d = depsRef.current;
     const name = editingNickname ? editNicknameValue.trim() : authNickname.trim();
-    const token = currentToken();
-    if (!name || !token) return;
+    const token = tokenRef.current;
+    if (!name || !token || loggingOut.current) return;
+    const generation = sessionGeneration.current;
     setBusy(true);
     try {
       const response = await authFetch("/api/account/nickname", {
@@ -336,6 +414,7 @@ export function useAuth(deps: Omit<AuthDeps, "setDraft"> & { setDraft?: (d: unkn
         headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
         body: JSON.stringify({ nickname: name }),
       });
+      if (generation !== sessionGeneration.current || token !== tokenRef.current) return;
       if (response.ok) {
         setAccountNickname(name);
         setNeedNickname(false);
@@ -346,78 +425,91 @@ export function useAuth(deps: Omit<AuthDeps, "setDraft"> & { setDraft?: (d: unkn
       }
     } catch {
     } finally {
-      setBusy(false);
+      if (generation === sessionGeneration.current) setBusy(false);
     }
   }, [editingNickname, editNicknameValue, authNickname]);
 
   const accountLogout = useCallback(async () => {
-    const d = depsRef.current;
-    const token = currentToken();
-    // 先终结当前会话的所有在途请求与定时器，再做最终保存与本地清理，
-    // 避免旧会话响应在登出后落地（DATA-04）。
-    sessionGeneration.current += 1;
-    if (syncTimer.current !== null) {
-      window.clearTimeout(syncTimer.current);
-      syncTimer.current = null;
+    if (loggingOut.current) return;
+    loggingOut.current = true;
+    setBusy(true);
+    const token = tokenRef.current;
+    const generation = sessionGeneration.current;
+    const before = depsRef.current;
+    // 仅已核对的会话允许最终保存，复用同一队列，避免并发 PUT 乱序。
+    const saved = await writerRef.current?.save();
+    if (generation !== sessionGeneration.current || token !== tokenRef.current) return;
+    const latest = depsRef.current;
+    const confirmed = saved && before.profile === latest.profile && before.notes === latest.notes;
+    if (
+      latest.getProfile() &&
+      !confirmed &&
+      !window.confirm(
+        latest.t(
+          "本地画像尚未确认同步。退出会清除本机画像、批注和草稿。确定退出吗？可取消并先导出备份。",
+          "Sync is unconfirmed. Sign out and clear this device’s profile, notes and draft? Cancel to export a backup first.",
+        ),
+      )
+    ) {
+      loggingOut.current = false;
+      setBusy(false);
+      return;
     }
-    activeSync.current?.abort();
-    activeHydration.current?.abort();
-    setCloudHydrated(false);
+    ++sessionGeneration.current;
+    stopSync();
     if (token) {
-      const next = d.namedProfile();
-      if (next) {
-        try {
-          // Await the save so the server records the final profile while the session
-          // is still valid; the logout request below would otherwise race it.
-          await authFetch("/api/account/profile", {
-            method: "PUT",
-            headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-            body: JSON.stringify(buildProfileSyncBody(next, d.getNotes(), true)),
-            keepalive: true,
-          });
-        } catch {
-          /* best-effort */
-        }
-      }
       void authFetch("/api/account/logout", {
         method: "POST",
         headers: { authorization: `Bearer ${token}` },
       }).catch(() => {});
     }
+    const d = depsRef.current;
     setAccountToken("");
     setAccountEmail("");
     setAccountNickname("");
     setEditingNickname(false);
-    setSyncStatus("idle");
-    setCloudConflict(null);
     d.setProfile(null);
     d.setNotes({});
     d.setPeer(null);
     setDraftRef.current(null);
     clearUserSessionStorage();
-  }, []);
+    setBusy(false);
+  }, [stopSync]);
 
-  // Auto-sync debounced (900ms) — re-arms when profile, notes, or token changes; a deps-less
-  // effect would re-arm on every render (incl. its own syncStatus updates) and PUT forever.
-  // 水合门：云端恢复完成前绝不自动 PUT（DATA-04）。
   useEffect(() => {
-    if (!accountToken || !profile || !cloudHydrated) return;
-    if (syncTimer.current !== null) window.clearTimeout(syncTimer.current);
-    syncTimer.current = window.setTimeout(() => {
-      void syncProfile(false);
-    }, 900);
+    loggingOut.current = false;
+    setBusy(false);
+    if (accountToken) void accountLoad(true);
+    else stopSync();
     return () => {
-      if (syncTimer.current !== null) window.clearTimeout(syncTimer.current);
+      sessionGeneration.current += 1;
+      activeHydration.current?.abort();
+      writerRef.current?.close();
+      writerRef.current = null;
+      retryRead.current = false;
     };
-  }, [profile, notes, accountToken, cloudHydrated, syncProfile]);
+  }, [accountToken, accountLoad, stopSync]);
 
-  // Sync on pagehide / visibilitychange / online
+  useEffect(() => {
+    if (accountOpen && retryRead.current) void accountLoad(true);
+  }, [accountOpen, accountLoad]);
+
+  useEffect(() => {
+    if (!accountToken || accountToken !== readyToken || !profile) return;
+    const writer = writerRef.current;
+    const timer = window.setTimeout(() => {
+      void writer?.save();
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [profile, notes, accountToken, readyToken]);
+
   useEffect(() => {
     const flush = () => {
-      void syncProfile(true);
+      void writerRef.current?.save("background");
     };
     const online = () => {
-      void syncProfile(false);
+      if (retryRead.current) void accountLoad(true);
+      else void writerRef.current?.save();
     };
     const visibility = () => {
       if (document.visibilityState === "hidden") flush();
@@ -430,74 +522,7 @@ export function useAuth(deps: Omit<AuthDeps, "setDraft"> & { setDraft?: (d: unkn
       document.removeEventListener("visibilitychange", visibility);
       window.removeEventListener("online", online);
     };
-  }, [syncProfile]);
-
-  // Session hydration, driven by accountToken so login, OAuth restore and page reload
-  // share one path. Cloud profile/notes are fetched and reconciled BEFORE the auto-sync
-  // effect may PUT (setCloudHydrated) — restoring blindly or syncing first is what let a
-  // stale local profile overwrite cloud data (DATA-04). Different local+cloud profiles
-  // raise the conflict dialog instead of silently overwriting either side.
-  useEffect(() => {
-    if (!accountToken) {
-      setCloudHydrated(false);
-      return;
-    }
-    const generation = ++sessionGeneration.current;
-    activeHydration.current?.abort();
-    const controller = new AbortController();
-    activeHydration.current = controller;
-    void authFetch("/api/account/profile", {
-      headers: { authorization: `Bearer ${accountToken}` },
-      signal: controller.signal,
-    })
-      .then((r) => (r.ok ? r.json() : null))
-      .then(
-        (
-          data: {
-            email?: string;
-            nickname?: string;
-            profile?: unknown;
-            notes?: Record<string, string>;
-          } | null,
-        ) => {
-          if (!isCurrentGeneration(sessionGeneration.current, generation)) return;
-          if (data?.email) {
-            const d = depsRef.current;
-            setAccountEmail(data.email);
-            setAccountNickname(data.nickname ?? data.email.split("@")[0]);
-            const cloudNotes = data.notes && typeof data.notes === "object" ? data.notes : {};
-            if (data.notes && typeof data.notes === "object") {
-              const merged = { ...readNotes(), ...cloudNotes };
-              d.setNotes(merged);
-              writeNotes(merged);
-            }
-            if (data.profile) {
-              const cloudParsed = parseProfile(data.profile);
-              const local = d.getProfile();
-              if (!local) {
-                d.persist(cloudParsed);
-                d.setNotice(
-                  d.t("已从云端恢复画像和批注。", "Profile and notes restored from cloud."),
-                );
-              } else if (JSON.stringify(local) !== JSON.stringify(cloudParsed)) {
-                setCloudConflict({ profile: cloudParsed, notes: cloudNotes });
-              }
-            }
-          } else {
-            setAccountToken("");
-            try {
-              localStorage.removeItem(ACCOUNT_TOKEN_KEY);
-            } catch {}
-          }
-          setCloudHydrated(true);
-        },
-      )
-      .catch(() => {
-        // 网络失败也放行水合门：自动同步自身会失败并呈现 error，不阻塞用户操作。
-        if (isCurrentGeneration(sessionGeneration.current, generation)) setCloudHydrated(true);
-      });
-    return () => controller.abort();
-  }, [accountToken]);
+  }, [accountLoad]);
 
   return {
     // State
@@ -526,9 +551,8 @@ export function useAuth(deps: Omit<AuthDeps, "setDraft"> & { setDraft?: (d: unkn
     editNicknameValue,
     setEditNicknameValue,
     syncStatus,
-    setSyncStatus,
     cloudConflict,
-    setCloudConflict,
+    resolveCloudConflict,
     busy,
     setBusy,
     // Functions
@@ -539,7 +563,6 @@ export function useAuth(deps: Omit<AuthDeps, "setDraft"> & { setDraft?: (d: unkn
     codeCooldown,
     accountSave,
     accountLoad,
-    syncProfile,
     saveNickname,
     accountLogout,
     /** Update the setDraft callback (used to break circular dependency with useSorting). */

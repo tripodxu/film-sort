@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   parseProfile,
   mergeRanking,
+  canAddRankings,
   renameRanking,
   deleteRanking,
   mergeProfiles,
@@ -749,6 +750,43 @@ describe("画像写入/重排不变量（DATA-02）", () => {
     expect(ok).not.toBe(base);
     expect(ok.rankings[0].items.map((item) => item.id)).toEqual([ids[2], ids[0], ids[1]]);
     expect(ok.rankings[0].items.map((item) => item.rank)).toEqual([1, 2, 3]);
+  });
+
+  it("自动 ID 及多级后缀已被占用时继续尝试", () => {
+    const items = toRankedItems([
+      { id: "auto-4", title: "A" },
+      { id: "auto-4-2", title: "B" },
+      { id: "auto-4-4", title: "C" },
+      { title: "D" },
+    ]);
+    expect(new Set(items.map((item) => item.id)).size).toBe(4);
+  });
+
+  it("160 字的重名榜单追加后可完整重读，后缀不切断代理对", () => {
+    const ranking = makeRanking({ collectionTitle: "a".repeat(156) + "😀ab" });
+    const base = mergeRanking(null, ranking);
+    const second = mergeRanking(base, ranking);
+    const third = mergeRanking(second, ranking);
+    const names = parseProfile(third).rankings.map((r) => r.collectionTitle);
+    expect(names).toEqual([
+      ranking.collectionTitle,
+      "a".repeat(156) + "（2）",
+      "a".repeat(156) + "（3）",
+    ]);
+    expect(renameRanking(base, 0, "x".repeat(161))).toBe(base);
+  });
+
+  it("容量按整批判断，旧版超限的历史画像可完整恢复", () => {
+    const base = parseProfile(makeRanking());
+    const historical = {
+      ...base,
+      rankings: Array.from({ length: 21 }, (_, i) => makeRanking({ collectionTitle: String(i) })),
+    };
+    expect(parseProfile(historical).rankings).toHaveLength(21);
+    expect(canAddRankings(historical)).toBe(false);
+    expect(canAddRankings(base, 19)).toBe(true);
+    expect(canAddRankings(base, 20)).toBe(false);
+    expect(mergeProfiles(historical, base)).toBe(historical);
   });
 
   it("mergeProfiles 结果不超过产品上限的 20 份榜单", () => {

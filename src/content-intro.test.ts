@@ -3,17 +3,9 @@ import { describe, it, expect, beforeAll } from "vitest";
 const BASE = "https://sort.logicc.top";
 const TIMEOUT = 45_000;
 
-let apiAvailable = false;
-
-beforeAll(async () => {
-  try {
-    const r = await fetch(`${BASE}/api/health`, { signal: AbortSignal.timeout(5000) });
-    const d = (await r.json()) as { ok: boolean };
-    apiAvailable = d.ok === true;
-  } catch {
-    apiAvailable = false;
-  }
-}, 10_000);
+// Vitest 在收集阶段决定跳过哪些套件，beforeAll 运行时已经太晚。
+// 显式开启线上契约检查，默认门禁不依赖生产状态；开启后服务异常必须报错。
+const live = process.env.ART_RANK_LIVE_TESTS === "1";
 
 async function getDetail(type: string, name: string) {
   const r = await fetch(`${BASE}/api/${type}/detail?name=${encodeURIComponent(name)}`, {
@@ -26,7 +18,13 @@ async function getDetail(type: string, name: string) {
   };
 }
 
-describe.skipIf(!apiAvailable)("detail APIs — content_intro", () => {
+describe.runIf(live)("detail APIs — content_intro", () => {
+  beforeAll(async () => {
+    const response = await fetch(`${BASE}/api/health`, { signal: AbortSignal.timeout(10000) });
+    expect(response.ok).toBe(true);
+    expect(await response.json()).toMatchObject({ ok: true });
+  }, 15000);
+
   it(
     "movie: 活着",
     async () => {

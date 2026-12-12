@@ -25,3 +25,63 @@ export function buildProfileSyncBody(
 export function isCurrentGeneration(current: number, received: number): boolean {
   return current === received;
 }
+
+/** 每次成功核对云端才创建一条队列。读新会话、退出或卸载时关闭旧队列。 */
+export function createProfileWriter(
+  snapshot: () => ProfileSyncBody | null,
+  put: (body: string, keepalive: boolean, signal: AbortSignal) => Promise<boolean>,
+  status: (value: "saving" | "saved" | "error") => void,
+  initial?: ProfileSyncBody,
+) {
+  const controller = new AbortController();
+  let saved = initial && JSON.stringify(initial);
+  let running: Promise<boolean> | null = null;
+  let pending = false;
+  let keepalive = false;
+  let manual = false;
+
+  async function drain() {
+    // 一次微任务合并同一事件循环的重复触发，并先登记 running。
+    await Promise.resolve();
+    try {
+      let ok = false;
+      do {
+        const background = keepalive;
+        const force = manual;
+        pending = keepalive = manual = false;
+        const current = snapshot();
+        if (!current || controller.signal.aborted) return false;
+        const body = JSON.stringify(current);
+        if (!force && body === saved) {
+          ok = true;
+          continue;
+        }
+        status("saving");
+        // 网络失败并不代表服务端没有写入，后续请求须重新确认。
+        saved = undefined;
+        try {
+          ok = await put(body, background, controller.signal);
+        } catch {
+          ok = false;
+        }
+        if (controller.signal.aborted) return false;
+        if (ok) saved = body;
+      } while (pending);
+      status(ok ? "saved" : "error");
+      return ok;
+    } finally {
+      running = null;
+    }
+  }
+
+  return {
+    save(mode: "auto" | "background" | "manual" = "auto") {
+      if (controller.signal.aborted) return Promise.resolve(false);
+      pending = true;
+      keepalive ||= mode === "background";
+      manual ||= mode === "manual";
+      return (running ??= drain());
+    },
+    close: () => controller.abort(),
+  };
+}

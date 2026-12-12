@@ -2,7 +2,7 @@
 
 > 本文档是**已实现功能的全量清单与回归基线**：每条功能标注入口路径与后端端点。任何重构/UI 改版后，逐条走查本文档即完成回归验证。
 > 端点的请求/响应细节见 `API.md`；算法与架构细节见 `ARCHITECTURE.md`；优化历史见 `docs/archive/OPTIMIZATION.md`（已归档）。
-> 最后更新：2026-11-03
+> 最后更新：2026-12-12
 
 ## 0. 路由总表（SPA，History API）
 
@@ -47,7 +47,7 @@
 
 | 功能 | 入口 | 实现 |
 |---|---|---|
-| 多榜单画像（同媒介多榜） | 画像页 | `lib/profile.ts` v2 |
+| 多榜单画像（新增上限 20 份，旧超限记录完整读取，同名自动后缀并定位新榜） | 画像页 | `lib/profile.ts` v2 |
 | 榜单切换胶囊条（横向滚动，媒介色激活） | 画像顶部 dim-chip | `ProfileView` |
 | 手动调整（拖拽 + 上下移，实时名次） | 榜单动作栏「手动调整」 | `reorderRanking` + ReorderList |
 | 编辑作品（增删 + 豆瓣/维基搜索添加） | 「编辑作品」 | WorkEditor + `/api/*/list`、`/api/other/list` |
@@ -59,7 +59,7 @@
 | PNG 主题感知（采样当前 data-theme 配色，2x 高清） | 同上 | `exportPng.samplePalette` |
 | **年度年鉴 PNG**（印刷年鉴风统计海报：媒介占比/年代分布/榜单速览；取舍次数+最纠结一对从进行中草稿条件附加） | 画像页侧栏「年度年鉴 PNG」 | `lib/wrapped.ts` + `exportPng.renderWrappedPng`（复用 galleryStats 统计） |
 | 品味年轮（首页，row/col 两布局，就地改名/删除） | 首页 | `HomeView` |
-| 导入画像 JSON（校验+合并） | 首页/比较页 | `importProfile` |
+| 导入画像 JSON（整批容量校验，恢复批注，自己的与对方的批注分开保存） | 首页/比较页 | `importProfile` |
 | AI 点评单份榜单（三档长度、来源徽标、会话缓存+重新生成） | 榜单动作栏「AI 点评」 | `AiInsightCard` + `buildRankingData` → `/api/insights(scene=ranking)` |
 | AI 点评完整画像（含跨媒介统计与高频创作者） | 顶部「AI 点评画像」 | 同上（scene=profile，`buildProfileData`） |
 
@@ -87,7 +87,7 @@
 | 分享短链（服务端 12 位码）+ 有效期 7/30/90/365 天 | 「分享链接」弹窗 | `POST /api/share`、`GET /api/share/:code` |
 | 二维码 | 「复制比较链接」生成后出现在导出面板 | qrcode 动态 import |
 | 单榜单分享/比较 | 榜单动作栏 | `shareSingleRanking` |
-| 分享查看页（只读 + 比较/用其排序/批注展示） | `/share/:code` | ShareView |
+| 分享查看页（单榜分享和比较只附该榜及榜内作品批注） | `/share/:code` | ShareView |
 | cron 每周一清理过期短链 | — | scheduled handler |
 
 ## 5. 广场（/plaza）
@@ -97,7 +97,7 @@
 | 发布榜单/完整画像到广场（描述可选、粒子动效） | 画像页「发布」 | `POST /api/plaza/posts` |
 | 列表：最新/最热排序、媒介筛选、关键词搜索、无限滚动、2/3/4 列 | /plaza | `GET /api/plaza/posts` |
 | 帖子详情：点赞、嵌套留言回复、用其排序、与我比较 | /plaza/:id | like/comments 端点 |
-| 作者编辑：改序/增删（拖拽）、改描述、画像帖同步 | 「编辑榜单/编辑信息」 | `PUT /api/plaza/posts/:id` |
+| 作者编辑：改序/增删、清空描述、画像帖同步时可清空旧批注 | 「编辑榜单/编辑信息」 | `PUT /api/plaza/posts/:id` |
 | 编辑历史（remove/add/reorder/sync/meta/hide/restore + 服务端时间戳，仅作者可见） | 「编辑历史」 | `GET /api/plaza/posts/:id/edits` |
 | 「最后编辑于」公开标记 | 帖子头 | `edit_count/last_edited_at` |
 | 隐藏/恢复（作者自助，隐藏后仅自己可见） | 「隐藏/恢复」 | `POST /api/plaza/posts/:id/visibility` |
@@ -133,9 +133,9 @@
 |---|---|---|
 | 邮箱注册/登录（PBKDF2，legacy SHA-256 透明升级） | 顶栏账号 | `/api/account/register,login` |
 | Google/GitHub OAuth（一次性 code 交换，token 不进 URL） | 账号弹窗 | `/api/account/oauth/*` |
-| 画像+批注云同步（防抖自动 + 手动 + keepalive 退出前） | 同步状态点 | `GET/PUT /api/account/profile` |
-| 冲突处理（增量合并/用云端） | 登录时弹窗 | `mergeProfiles` |
-| 云端清单（保存/列表/删除，kind 含 other；同媒介同标题再保存为覆盖） | Source | `/api/account/collections` |
+| 画像与批注串行同步（后台 keepalive、手动强制保存、退出前等待，未确认可取消退出） | 同步状态点 | `GET/PUT /api/account/profile` |
+| 冲突处理（合并、用云端、取消并暂停自动上传，仅读取批注分歧时不重复追加榜单） | 登录时弹窗 | `mergeProfiles` |
+| 云端清单（账号隔离、同名覆盖、删除后丢弃过期刷新） | Source | `/api/account/collections` |
 | 昵称设置/修改 | 账号弹窗 | `PUT /api/account/nickname` |
 | 退出登录（清会话+本地 token） | 账号弹窗 | `POST /api/account/logout` |
 | 禁用态（disabled_at 拒绝登录） | — | user_accounts |
@@ -192,7 +192,7 @@
 
 | 功能 | 入口 | 实现 |
 |---|---|---|
-| AI 快排（≤255 件单次打分直接成榜；第三种成榜方式） | 准备页「AI 快排」 | `POST /api/ai/jev-rank` + `lib/typesafe.ts requestJevRanking` |
+| AI 快排（≤255 件，改选、切换账号或改用手排后丢弃旧结果） | 准备页「AI 快排」 | `POST /api/ai/jev-rank` + `lib/typesafe.ts requestJevRanking` |
 | 连接测试 / Key 用户自配（localStorage，服务端不落盘；空 Key 可测站内免费通道） | 「AI 服务」Jev 区 | `POST /api/ai/jev/test` + `AiConfigDialog` Jev 小节 |
 | **站内免费通道（2026-11-01 新增）**：未配置 Key 时 `useBuiltin: true`，Worker 用站主 Secret `JEV_API_KEY`（`wrangler secret put`，不落库不进仓库）走 `jev.logicc.top` 反代；用户 Key 永远优先、直连官方 | 全部 Jev 功能隐式生效 | `worker/typesafe.ts resolveJevConfig`（凭据判定矩阵 + `builtin_unavailable` 503） |
 | 预测分歧洞察（比较页：用我的品味预测对方排名，偏差 Top3 = 对方最出乎我意料的作品） | 相遇页「预测分歧 · JEV」卡 | 复用 `/api/ai/jev-rank` + `JevDivergenceCard`（数据签名过期守卫；失败分类带「去配置」入口） |

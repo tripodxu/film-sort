@@ -1,34 +1,13 @@
 import { CloudDownload, CloudUpload } from "lucide-react";
 import { Modal } from "../Modal";
-import { mergeProfiles, type ArtisticProfile } from "../../lib/profile";
-import { writeNotes } from "../../lib/notes";
-import { buildProfileSyncBody } from "../../lib/profileSync";
 
 export interface CloudConflictModalProps {
   t: (zh: string, en: string) => string;
-  cloudConflict: { profile: ArtisticProfile; notes: Record<string, string> };
-  profile: ArtisticProfile | null;
-  notes: Record<string, string>;
-  accountToken: string;
-  persist: (next: ArtisticProfile) => void;
-  setNotes: (notes: Record<string, string>) => void;
-  setSyncStatus: (status: "idle" | "saving" | "saved" | "error") => void;
-  setNotice: (msg: string) => void;
-  onClose: () => void;
+  onResolve: (choice: "merge" | "cloud" | "cancel") => void;
 }
 
-export function CloudConflictModal({
-  t,
-  cloudConflict,
-  profile,
-  notes,
-  accountToken,
-  persist,
-  setNotes,
-  setSyncStatus,
-  setNotice,
-  onClose,
-}: CloudConflictModalProps) {
+export function CloudConflictModal({ t, onResolve }: CloudConflictModalProps) {
+  const onClose = () => onResolve("cancel");
   return (
     <Modal
       t={t}
@@ -43,43 +22,11 @@ export function CloudConflictModal({
         )}
       </p>
       <div className="u-col">
-        <button
-          className="button primary"
-          onClick={() => {
-            if (profile && cloudConflict) {
-              const merged = mergeProfiles(cloudConflict.profile, profile);
-              persist(merged);
-              setSyncStatus("saving");
-              fetch("/api/account/profile", {
-                method: "PUT",
-                headers: {
-                  "content-type": "application/json",
-                  authorization: `Bearer ${accountToken}`,
-                },
-                body: JSON.stringify(buildProfileSyncBody(merged, notes, true)),
-              })
-                .then((r) => {
-                  setSyncStatus(r.ok ? "saved" : "error");
-                  if (r.ok) setNotice(t("已增量合并到云端。", "Merged to cloud."));
-                })
-                .catch(() => setSyncStatus("error"));
-            }
-            onClose();
-          }}
-        >
+        <button className="button primary" onClick={() => onResolve("merge")}>
           <CloudUpload size={16} />
           {t("增量合并到云端", "Merge to cloud")}
         </button>
-        <button
-          className="button secondary"
-          onClick={() => {
-            persist(cloudConflict.profile);
-            setNotes({ ...cloudConflict.notes });
-            writeNotes({ ...cloudConflict.notes });
-            onClose();
-            setNotice(t("已使用云端数据。", "Cloud data applied."));
-          }}
-        >
+        <button className="button secondary" onClick={() => onResolve("cloud")}>
           <CloudDownload size={16} />
           {t("使用云端数据", "Use cloud data")}
         </button>

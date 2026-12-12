@@ -4,7 +4,7 @@ import {
   type MediaCollection,
   type MediaKind,
 } from "../data/mediaKinds";
-import { normalizeTitle } from "./profile";
+import { workIdentity } from "./profile";
 
 export function importCollection(kind: MediaKind, text: string): MediaCollection {
   if (text.length > 512 * 1024) throw new Error("List too large");
@@ -21,6 +21,8 @@ export function importCollection(kind: MediaKind, text: string): MediaCollection
       .split(/[\n,，、;；|｜]+/)
       .map((title) => title.trim())
       .filter(Boolean);
+  // 批注按媒介和作品 ID 索引，同类清单不能每次都从 custom-0 重新编号。
+  const collectionId = `custom-${kind}-${crypto.randomUUID()}`;
   const seen = new Set<string>();
   const works: Artwork[] = [];
   for (const entry of entries) {
@@ -33,7 +35,7 @@ export function importCollection(kind: MediaKind, text: string): MediaCollection
       throw new Error("Invalid year");
     const creator =
       typeof item.creator === "string" ? item.creator.trim().slice(0, 160) : undefined;
-    const identity = `${normalizeTitle(title)}|${year ?? ""}|${normalizeTitle(creator ?? "")}`;
+    const identity = workIdentity(title, year, creator);
     if (seen.has(identity)) continue;
     seen.add(identity);
     const urls = Array.isArray(item.posterUrls)
@@ -42,7 +44,7 @@ export function importCollection(kind: MediaKind, text: string): MediaCollection
         ? [item.poster_url]
         : [];
     works.push({
-      id: `custom-${works.length}`,
+      id: `${collectionId}-${works.length}`,
       title,
       year,
       creator,
@@ -60,7 +62,7 @@ export function importCollection(kind: MediaKind, text: string): MediaCollection
   }
   if (works.length < 2 || works.length > 1000) throw new Error("List must have 2 to 1000 works");
   return {
-    id: `custom-${kind}-${crypto.randomUUID()}`,
+    id: collectionId,
     kind,
     source: "custom",
     title: `我的${mediaLabels[kind].label}清单`,

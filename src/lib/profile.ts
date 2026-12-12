@@ -32,8 +32,29 @@ export { LIBRARY_KEY, RECOVERY_KEY };
 export const MAX_PROFILE_BYTES = MAX_PAYLOAD_BYTES;
 /** 单份榜单的作品上限；超出时截断并告警，而不是让整份画像失效。 */
 const MAX_RANKING_ITEMS = 1000;
-/** 画像里的榜单上限（产品限制），超出时保留前 N 份而不是整体作废。 */
+/** 容量只约束新增，不截断历史版本已经存下的榜单。 */
 const MAX_RANKINGS = 20;
+const MAX_RANKING_TITLE = 160;
+
+export function canAddRankings(profile: ArtisticProfile | null, count = 1) {
+  return (profile?.rankings.length ?? 0) + count <= MAX_RANKINGS;
+}
+
+export function rankingLimitMessage(t: (zh: string, en: string) => string) {
+  return t(
+    `画像最多保存 ${MAX_RANKINGS} 份榜单。请先导出备份并腾出空间，再重试。`,
+    `A profile holds up to ${MAX_RANKINGS} lists. Export a backup and make room before retrying.`,
+  );
+}
+
+function uniqueTitle(title: string, taken: (candidate: string) => boolean) {
+  const fit = (suffix: string) =>
+    title.slice(0, MAX_RANKING_TITLE - suffix.length).replace(/[\uD800-\uDBFF]$/, "") + suffix;
+  let candidate = fit("");
+  for (let i = 2; taken(candidate); i++) candidate = fit(`（${i}）`);
+  return candidate;
+}
+
 const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const text = (value: unknown, max = 160): value is string =>
@@ -83,7 +104,7 @@ export function toRankedItems(works: unknown): RankedArtwork[] {
   // auto 编号若与已有 id 相撞则追加序号，保证输出 id 两两不同。
   return kept.map((work, index) => {
     let id = work.id && !seenIds.has(work.id) ? work.id : `auto-${index + 1}`;
-    while (seenIds.has(id)) id = `auto-${index + 1}-${seenIds.size + 1}`;
+    for (let suffix = 2; seenIds.has(id); suffix++) id = `auto-${index + 1}-${suffix}`;
     seenIds.add(id);
     return { ...work, id, rank: index + 1 };
   }) as RankedArtwork[];
@@ -103,7 +124,7 @@ function parseRanking(value: unknown): RankingExport {
     value.version !== 1 ||
     !text(value.profileId) ||
     !text(value.profileName, 80) ||
-    !text(value.collectionTitle) ||
+    !text(value.collectionTitle, MAX_RANKING_TITLE) ||
     !Object.hasOwn(mediaLabels, String(value.kind)) ||
     !validDate(value.createdAt) ||
     !Array.isArray(value.items) ||
@@ -197,9 +218,9 @@ export function parseProfile(value: unknown): ArtisticProfile {
   )
     throw new Error("Invalid profile");
   const rankings: RankingExport[] = [];
-  let skipped = Math.max(0, value.rankings.length - MAX_RANKINGS);
+  let skipped = 0;
   // 一份榜单坏掉不再连坐整份画像：能救回来的榜单全部保留。
-  for (const entry of value.rankings.slice(0, MAX_RANKINGS)) {
+  for (const entry of value.rankings) {
     try {
       rankings.push(parseRanking(entry));
     } catch {
@@ -284,23 +305,9 @@ export function mergeRanking(
   // 同 kind+collectionTitle 已存在时**不再覆盖**：自动加（2）（3）…后缀作为新榜单追加。
   // （旧行为是静默替换——用户重新排序/导入时旧榜单会凭空消失，2026-09-20 依反馈改为后缀。
   //   需要覆盖旧版的场景请用画像页的「编辑作品 / 手动调整」，它们是原地更新不走这里。）
-  let collectionTitle = ranking.collectionTitle;
-  if (
-    existing.some(
-      (entry) => entry.kind === ranking.kind && entry.collectionTitle === collectionTitle,
-    )
-  ) {
-    let suffix = 2;
-    while (
-      existing.some(
-        (entry) =>
-          entry.kind === ranking.kind &&
-          entry.collectionTitle === `${collectionTitle}（${suffix}）`,
-      )
-    )
-      suffix += 1;
-    collectionTitle = `${collectionTitle}（${suffix}）`;
-  }
+  const collectionTitle = uniqueTitle(ranking.collectionTitle, (title) =>
+    existing.some((entry) => entry.kind === ranking.kind && entry.collectionTitle === title),
+  );
   return {
     version: 2,
     profileId: profile?.profileId ?? crypto.randomUUID(),
@@ -342,7 +349,7 @@ export function renameRanking(
   newTitle: string,
 ): ArtisticProfile {
   const rankings = [...profile.rankings];
-  if (index < 0 || index >= rankings.length) return profile;
+  if (index < 0 || index >= rankings.length || !text(newTitle, MAX_RANKING_TITLE)) return profile;
   rankings[index] = { ...rankings[index], collectionTitle: newTitle };
   return { ...profile, rankings, updatedAt: new Date().toISOString() };
 }
@@ -354,31 +361,17 @@ export function deleteRanking(profile: ArtisticProfile, index: number): Artistic
 }
 
 export function mergeProfiles(cloud: ArtisticProfile, local: ArtisticProfile): ArtisticProfile {
-  const key = (r: RankingExport) => `${r.kind}|${normalizeTitle(r.collectionTitle)}`;
-  const existingKeys = new Set(cloud.rankings.map(key));
-  const existingTitles = new Set(cloud.rankings.map((r) => r.collectionTitle));
-  const appended: RankingExport[] = [];
+  // 调用方先提示容量不足。兜底也要保留完整云端，禁止只合并半批数据。
+  if (!canAddRankings(cloud, local.rankings.length)) return cloud;
+  const rankings = [...cloud.rankings];
   for (const ranking of local.rankings) {
-    if (existingKeys.has(key(ranking))) {
-      // Same kind+title exists — disambiguate with suffix
-      let suffix = 2;
-      let candidate = `${ranking.collectionTitle}（${suffix}）`;
-      while (existingTitles.has(candidate)) {
-        suffix += 1;
-        candidate = `${ranking.collectionTitle}（${suffix}）`;
-      }
-      existingTitles.add(candidate);
-      appended.push({ ...ranking, collectionTitle: candidate });
-    } else {
-      appended.push(ranking);
-      existingTitles.add(ranking.collectionTitle);
-    }
-  }
-  const rankings = [...cloud.rankings, ...appended];
-  if (rankings.length > MAX_RANKINGS) {
-    // 产品上限（与 parseProfile 同口径）：云端已有榜单优先，本地新增按顺序补足。
-    console.warn(`[mergeProfiles] merged profile exceeds ${MAX_RANKINGS} rankings; truncating`);
-    rankings.length = MAX_RANKINGS;
+    const collectionTitle = uniqueTitle(ranking.collectionTitle, (title) =>
+      rankings.some(
+        (r) =>
+          r.kind === ranking.kind && normalizeTitle(r.collectionTitle) === normalizeTitle(title),
+      ),
+    );
+    rankings.push({ ...ranking, collectionTitle });
   }
   return {
     ...cloud,

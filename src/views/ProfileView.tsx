@@ -325,6 +325,7 @@ export function ProfileView({
               <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
                 <input
                   type="text"
+                  maxLength={160}
                   value={editingRankTitle}
                   onChange={(e) => setEditingRankTitle(e.target.value)}
                   onKeyDown={(e) => {

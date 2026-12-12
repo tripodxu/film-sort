@@ -78,6 +78,8 @@ describe("Phase 0a 前端核心状态与算法缺陷回归", () => {
     expect(resolveRankingTabKey(mockProfile, "music", "年度歌单 B")).toBe("music-2");
     expect(resolveRankingTabKey(mockProfile, "music", "不存在标题")).toBe("music-1");
     expect(resolveRankingTabKey(mockProfile, "book")).toBe("book");
+    const newList = { ...mockProfile.rankings[2], collectionTitle: "年度歌单 A" };
+    expect(resolveRankingTabKey(mockProfile, "music", newList)).toBe("music-2");
   });
 
   it("blackhole 光球特效更新时保持三维星尘轨道半径，不被 RGB 颜色值覆盖", () => {

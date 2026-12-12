@@ -137,7 +137,8 @@ src/
 **账号状态**（`lib/useAuth.ts`）
 - `profile`: 本地艺术人格画像；`peer`: 对方的艺术人格画像
 - `accountToken`: 登录 token；`syncStatus`: 同步状态（idle / saving / saved / error）
-- `cloudConflict`: 数据冲突弹窗状态
+- `cloudConflict` 持有待决定的云端快照和读取前的本地批注。只有读取成功且已解决冲突的会话持有 `profileSync.ts` 创建的写队列。关闭冲突弹窗或读取失败时没有写入权限。
+- 自动保存、后台刷新、手动同步与退出共用队列。排队的下一轮读取最新画像和批注，手动保存始终请求服务端。切换会话时关闭旧队列并丢弃迟到结果。这个机制只对当前页面内的写入排序，跨设备并发仍以服务端最后一次写入为准。
 
 **比较状态**（仍由 App.tsx 持有）
 - `compareMode`: 比较模式（auto / manual）
@@ -650,4 +651,4 @@ npm run lint          # eslint（react-hooks/recommended + no-unused-vars=warn�
 npm run format:check  # prettier --check（printWidth 100）
 ```
 
-测试使用 Vitest（`vitest.config.ts` 只收集 `src/**`、`worker/**`、`shared/**` 下的 `*.test.ts`），覆盖排序算法、画像比较/解析、集合导入、海报管线、限流窗口、批注白名单、Worker 载荷校验与大量源码扫描式回归绊线。**文件数与用例数不写进文档**（历史上多次硬编码后滞后），以 `npm test` 输出为准。CI 步骤见 `.github/workflows/ci.yml`（本地聚合入口 `npm run gates`，比 CI 多一道 `dev:smoke` 启动冒烟）。
+测试使用 Vitest（`vitest.config.ts` 只收集 `src/**`、`worker/**`、`shared/**` 下的 `*.test.ts`），覆盖排序算法、画像比较/解析、集合导入、海报管线、限流窗口、批注白名单、Worker 载荷校验与大量源码扫描式回归绊线。**文件数与用例数不写进文档**（历史上多次硬编码后滞后），以 `npm test` 输出为准。CI 步骤见 `.github/workflows/ci.yml`（本地聚合入口 `npm run gates`，与 CI 都包含 `dev:smoke` 启动冒烟）。

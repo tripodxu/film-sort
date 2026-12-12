@@ -13,6 +13,8 @@ import {
 import { compareLinkOf, type ShareLinkKind } from "./lib/shareLink";
 import {
   MAX_PROFILE_BYTES,
+  canAddRankings,
+  rankingLimitMessage,
   mergeRanking,
   parseProfile,
   profileText,
@@ -20,6 +22,8 @@ import {
   type RankingExport,
   type RankedArtwork,
 } from "./lib/profile";
+import { mergeProfileNotes, notesForRanking, writeNotes } from "./lib/notes";
+import { toStoredNotes } from "../shared/storedItem";
 import { importCollection } from "./lib/collections";
 import type { ExportLayout } from "./lib/exportPng";
 import { Skeleton, SkeletonRows } from "./components/ui/Skeleton";
@@ -316,9 +320,8 @@ function AppShell() {
     editNicknameValue,
     setEditNicknameValue,
     syncStatus,
-    setSyncStatus,
     cloudConflict,
-    setCloudConflict,
+    resolveCloudConflict,
     accountAuth,
     sendAuthCode,
     authCode,
@@ -749,22 +752,45 @@ function AppShell() {
     }
   }
 
+  const importGeneration = useRef(0);
+  useEffect(() => {
+    return () => {
+      importGeneration.current += 1;
+    };
+  }, [accountToken, profile, notes, view, peer]);
+
   async function importProfile(file: File, target: "own" | "peer") {
+    const generation = ++importGeneration.current;
     try {
       if (file.size > MAX_PROFILE_BYTES) throw new Error();
-      const imported = parseProfile(JSON.parse(await file.text()));
-      if (target === "peer") acceptPeer(imported);
-      else {
+      const text = await file.text();
+      if (generation !== importGeneration.current) return;
+      const raw = JSON.parse(text);
+      const imported = parseProfile(raw);
+      const importedNotes = toStoredNotes(raw.notes);
+      if (target === "peer") {
+        acceptPeer(imported);
+        setPeerNotes(importedNotes);
+      } else {
+        if (!canAddRankings(profile, imported.rankings.length)) {
+          setNotice(rankingLimitMessage(t));
+          return;
+        }
         let next = profile;
         for (const item of imported.rankings)
           next = mergeRanking(next, { ...item, profileName: imported.profileName });
-        if (next) persist(next);
+        if (!next) return;
+        const restored = mergeProfileNotes(imported, next, importedNotes, notes);
+        persist(next);
+        setNotes(restored);
+        writeNotes(restored);
         const first = imported.rankings[0];
-        setActiveKind(resolveRankingTabKey(next, first.kind, first.collectionTitle));
+        setActiveKind(resolveRankingTabKey(next, first.kind, first));
         navigateTo(peer ? "compare" : "profile");
       }
       setNotice("");
     } catch {
+      if (generation !== importGeneration.current) return;
       setNotice(
         t(
           "文件格式不正确，请使用有效的画像 JSON（最大 512 KB）。",
@@ -829,17 +855,7 @@ function AppShell() {
       setNotice(t("数据格式错误。", "Invalid profile data."));
       return;
     }
-    // 只保留该榜单相关的批注
-    const workIds = new Set(ranking.items.map((item) => item.id));
-    const rankingNotes: Record<string, string> = {};
-    for (const [key, val] of Object.entries(notes)) {
-      if (!val?.trim()) continue;
-      if (key === `ranking:${ranking.kind}:${ranking.collectionTitle}`) rankingNotes[key] = val;
-      else if (key.startsWith(`work:${ranking.kind}:`)) {
-        const workId = key.slice(`work:${ranking.kind}:`.length);
-        if (workIds.has(workId)) rankingNotes[key] = val;
-      }
-    }
+    const rankingNotes = notesForRanking(ranking, notes);
     const hasNotes = Object.keys(rankingNotes).length > 0;
     const shareData: Record<string, unknown> = { profile: singleProfile };
     if (hasNotes) shareData.notes = rankingNotes;
@@ -881,17 +897,7 @@ function AppShell() {
       return;
     }
     if (busy) return;
-    // 只保留该榜单相关的批注
-    const workIds = new Set(ranking.items.map((item) => item.id));
-    const rankingNotes: Record<string, string> = {};
-    for (const [key, val] of Object.entries(notes)) {
-      if (!val?.trim()) continue;
-      if (key === `ranking:${ranking.kind}:${ranking.collectionTitle}`) rankingNotes[key] = val;
-      else if (key.startsWith(`work:${ranking.kind}:`)) {
-        const workId = key.slice(`work:${ranking.kind}:`.length);
-        if (workIds.has(workId)) rankingNotes[key] = val;
-      }
-    }
+    const rankingNotes = notesForRanking(ranking, notes);
     const hasNotes = Object.keys(rankingNotes).length > 0;
     setBusy(true);
     try {
@@ -1059,7 +1065,8 @@ function AppShell() {
       return;
     }
     const shareData: Record<string, unknown> = { profile: profileData, expires_days: expiresDays };
-    if (Object.keys(notes).length > 0) shareData.notes = notes;
+    const sharedNotes = ranking ? notesForRanking(ranking, notes) : notes;
+    if (Object.keys(sharedNotes).length > 0) shareData.notes = sharedNotes;
     const generation = ++shareGenRef.current;
     setBusy(true);
     try {
@@ -1573,18 +1580,7 @@ function AppShell() {
       {cloudConflict && (
         <ErrorBoundary fallback={null}>
           <Suspense fallback={null}>
-            <CloudConflictModal
-              t={t}
-              cloudConflict={cloudConflict}
-              profile={profile}
-              notes={notes}
-              accountToken={accountToken}
-              persist={persist}
-              setNotes={setNotes}
-              setSyncStatus={setSyncStatus}
-              setNotice={setNotice}
-              onClose={() => setCloudConflict(null)}
-            />
+            <CloudConflictModal t={t} onResolve={resolveCloudConflict} />
           </Suspense>
         </ErrorBoundary>
       )}
